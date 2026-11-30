@@ -1,6 +1,6 @@
 ---
 name: mergify-config
-description: Use Mergify config commands to validate configuration files, simulate Mergify actions, and write Mergify configuration. ALWAYS use this skill when validating, writing, editing, or simulating Mergify config. Triggers on config validate, config simulate, mergify configuration, mergify.yml, .mergify.yml, Mergify merge queue config, pull_request_rules, queue_rules, Mergify conditions, conflict_resolvers, automatic merge conflict resolution.
+description: Use Mergify config commands to validate configuration files, simulate Mergify actions, and write Mergify configuration. ALWAYS use this skill when validating, writing, editing, or simulating Mergify config. Triggers on config validate, config simulate, mergify configuration, mergify.yml, .mergify.yml, Mergify merge queue config, pull_request_rules, Workflow Automation, queue_rules, Mergify conditions, conflict_resolvers, automatic merge conflict resolution.
 ---
 
 # Mergify Configuration Management
@@ -95,9 +95,6 @@ Fetch the pages relevant to the user's request before writing any configuration:
 | Conditions syntax and attributes | `https://docs.mergify.com/configuration/conditions` |
 | Data types (duration, templates) | `https://docs.mergify.com/configuration/data-types` |
 | Configuration sharing and reuse | `https://docs.mergify.com/configuration/sharing` |
-| Workflow automation overview | `https://docs.mergify.com/workflow` |
-| All available actions | `https://docs.mergify.com/workflow/actions` |
-| Writing your first rule | `https://docs.mergify.com/workflow/writing-your-first-rule` |
 | Merge queue rules | `https://docs.mergify.com/merge-queue/rules` |
 | Merge queue setup | `https://docs.mergify.com/merge-queue/setup` |
 | Queue priority rules | `https://docs.mergify.com/merge-queue/priority` |
@@ -107,10 +104,30 @@ Fetch the pages relevant to the user's request before writing any configuration:
 | Commands and restrictions | `https://docs.mergify.com/commands` |
 | JSON Schema | `https://docs.mergify.com/mergify-configuration-schema.json` |
 
-For individual actions (assign, backport, close, comment, copy, dismiss_reviews,
-edit, github_actions, label, merge, queue, rebase, request_reviews, review,
-squash, update), fetch the specific action page at
-`https://docs.mergify.com/workflow/actions/<action_name>`.
+### Workflow Automation (`pull_request_rules`) is Sunset
+
+Workflow Automation is Sunset and will be removed on 2027-12-31. It covers the
+`pull_request_rules` section, the actions its rules run, `defaults.actions`,
+and the `@mergifyio backport` and `copy` commands. Nothing in Mergify replaces
+it. Until its removal it keeps working, frozen, for the repositories that
+already use it.
+
+- **Never set a repository up on it.** Do not add `pull_request_rules` or
+  `defaults.actions` to a configuration that has neither, even when the user
+  asks for a job a rule could do. For labelling, commenting, assigning,
+  requesting reviews, backporting or closing pull requests, write a GitHub
+  Actions workflow or use a GitHub setting:
+  `https://docs.mergify.com/workflow/move-to-github-actions` maps each action
+  to its counterpart. To have Mergify merge pull requests, set up the merge
+  queue instead.
+- **Editing rules a configuration already has** is fine: fetch
+  `https://docs.mergify.com/workflow/rule-syntax` and the page of each action
+  the rules use, at `https://docs.mergify.com/workflow/actions/<action_name>`.
+  Tell the user that Workflow Automation is removed on 2027-12-31, and offer
+  to move the rules to GitHub Actions with the page above.
+- **Some actions retire on their own date**: the `queue`, `merge`, `squash`
+  and `github_actions` actions, and the `delete_head_branch` option. Follow
+  the notice their docs give them, not the date above.
 
 ### Workflow
 
