@@ -543,6 +543,10 @@ Two settings limit it: the **Retry Budget**, the extra time a job may spend on
 retries as a percentage of its tests' usual duration, and the **Retries per
 Test**, how many times one failing test may run again.
 
+A repository nobody has configured may be on by default, with the default
+settings. `show` tells it apart from a repository someone turned on: it says
+test retry is on by default and names no one.
+
 Reading it needs read access to the repository, and changing it write access,
 with a user credential (`mergify auth login`); or an application key with
 Test Retry Settings at Read to read it, at Read & write to change it. A CI key
@@ -552,14 +556,15 @@ gets a `403`. See [Authentication](#authentication).
 # On or off, with the settings and who changed them last.
 mergify tests retry show -r owner/repo
 
-# Turn it on: settings left out keep Mergify's defaults.
+# Turn it on: a setting left out gets back the value chosen before it was
+# turned off, else Mergify's default.
 mergify tests retry on -r owner/repo
 mergify tests retry on -r owner/repo --retry-budget 10% --retries-per-test 3
 
 # Change a setting while it is on, or put Mergify's default back.
 mergify tests retry set -r owner/repo --retry-budget default
 
-# Turn it off: its settings are forgotten.
+# Turn it off: its settings are kept, and turning it on restores them.
 mergify tests retry off -r owner/repo
 ```
 
@@ -578,9 +583,12 @@ says what it takes, in its own terms: the budget is a ratio there
 - `--json` -- Emit `{"enabled": true, "configuration": {...}}` with the
   configuration as Mergify answered it (`budget_ratio`, the budget as a
   ratio, and `max_retries_per_test`, each `{value, chosen, default}`, then `created_at`,
-  `created_by`, `updated_at`, `updated_by`), or `{"enabled": false,
-  "defaults": {"budget_ratio": 0.05, "max_retries_per_test": 5}}` when it is
-  off, `off` included.
+  `created_by`, `updated_at`, `updated_by`, and `on_by_default`, `true` for a
+  repository on by default, else `false` or absent), or `{"enabled": false,
+  "defaults": {"budget_ratio": 0.05, "max_retries_per_test": 5},
+  "chosen": {"budget_ratio": 0.1, "max_retries_per_test": null}}` when it is
+  off, `off` included: `chosen` holds the settings turning it on restores,
+  each null when none was chosen.
 
 **Exit codes:**
 - `0` -- Done, or read; off is an answer, not an error.
