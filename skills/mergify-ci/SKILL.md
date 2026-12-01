@@ -216,7 +216,7 @@ With a source that declares `manual` beside `files`, the command detects the `fi
 
 Sends scopes tied to a pull request to the Mergify API. The merge queue takes them from a scopes source that declares `manual`: alone, they are the pull request's only scopes; beside `files`, they are added to those the file patterns match.
 
-The report is addressed by the pull request's **head SHA**, so it says which revision it was computed for and a result computed for an older head cannot be taken for the current one. The head is detected from the CI environment (GitHub Actions event payload, `BUILDKITE_COMMIT`, `CIRCLE_SHA1`, or a Jenkins pull request build's checkout); pass `--head-sha` to name it explicitly wherever it is not detected: a GitHub Actions event with no `pull_request` payload (`push`, `workflow_run`, ...), any other CI. A Jenkins multibranch pull request build needs no flag: the number comes from `CHANGE_ID`, and the head is the commit checked out (`GIT_COMMIT`, else `HEAD`) or, when the GitHub Branch Source plugin merges the pull request into its target branch, the first parent of the merge Jenkins made. No head is detected where git cannot read the checkout, such as a container without its `.git`, nor on an agent that merges with JGit, whose merge Jenkins does not make under its own name: pass `--head-sha` with the pull request's head there, or switch the source's strategy to "The current pull request revision". When no head SHA can be resolved, the command reports against the pull request number alone and warns: that route is deprecated and will be removed. A Mergify deployment that predates the commit endpoint (on-premise before 8.18.0) gets the same pull request route without a warning.
+The report is addressed by the pull request's **head SHA**, so it says which revision it was computed for and a result computed for an older head cannot be taken for the current one. The head is detected from the CI environment (GitHub Actions event payload, `BUILDKITE_COMMIT`, `CIRCLE_SHA1`, or a Jenkins pull request build's checkout); pass `--head-sha` to name it explicitly wherever it is not detected: a GitHub Actions event with no `pull_request` payload (`push`, `workflow_run`, ...), any other CI. A Jenkins multibranch pull request build needs no flag: the number comes from `CHANGE_ID`, and the head is the commit checked out (`GIT_COMMIT`, else `HEAD`) or, when the GitHub Branch Source plugin merges the pull request into its target branch, the first parent of the merge Jenkins made. No head is detected where git cannot read the checkout, such as a container without its `.git`, nor on an agent that merges with JGit, whose merge Jenkins does not make under its own name: pass `--head-sha` with the pull request's head there, or switch the source's strategy to "The current pull request revision". When no head SHA can be resolved, the command fails: it no longer reports against the pull request number alone. A Mergify deployment that predates the commit endpoint (on-premise before 8.18.0) answers it with a 404, and the command then reports against the pull request number.
 
 Needs a CI key, or on GitHub Actions the job's ID token; a key without CI
 Reporting or a user credential gets a `403`. See [Authentication](#authentication).
@@ -229,21 +229,21 @@ the scopes until the job runs again. Any other `4xx` fails it either way.
 
 ```bash
 # Send specific scopes
-mergify ci scopes-send -s frontend -s backend -p 123
+mergify ci scopes-send -s frontend -s backend
 
 # Send scopes from a JSON file (produced by `mergify ci scopes --write`)
-mergify ci scopes-send --scopes-json scopes.json -p 123
+mergify ci scopes-send --scopes-json scopes.json
 
 # Send scopes from a plain-text file (one scope per line)
-mergify ci scopes-send --scopes-file scopes.txt -p 123
+mergify ci scopes-send --scopes-file scopes.txt
 
 # Declare the PR impacts every scope (merge-queue barrier),
 # e.g. a build-system or CI-workflow change
-mergify ci scopes-send -s build-system --all -p 123
+mergify ci scopes-send -s build-system --all
 
-# Name the revision explicitly wherever it is not detected (the pull
-# request head, not the revision a `pull_request` job or a Jenkins
-# merge build checked out)
+# Name the pull request and its head wherever they are not detected
+# (the pull request head, not the revision a `pull_request` job or a
+# Jenkins merge build checked out); CircleCI detects only the head
 mergify ci scopes-send -s frontend -p 123 --head-sha "$PR_HEAD_SHA"
 ```
 
@@ -254,7 +254,7 @@ mergify ci scopes-send -s frontend -p 123 --head-sha "$PR_HEAD_SHA"
 - `--scope` / `-s` -- Scope name (repeatable)
 - `--scopes-json` -- JSON file containing scopes (output of `mergify ci scopes --write`)
 - `--scopes-file` -- Plain-text file with one scope per line
-- `--head-sha` -- Head SHA the scopes were computed for, 40 hexadecimal characters (auto-detected under GitHub Actions pull request events, Buildkite, CircleCI and Jenkins pull request builds)
+- `--head-sha` -- Head SHA the scopes were computed for, 40 hexadecimal characters (auto-detected under GitHub Actions pull request events, Buildkite, CircleCI and Jenkins pull request builds; required elsewhere)
 - `--all` -- Declare the pull request impacts every scope. The merge queue treats it as a barrier: never batched or run in parallel with other pull requests. The concrete scopes are still sent alongside the flag.
 
 ### Adding scopes to the file patterns
