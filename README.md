@@ -100,6 +100,17 @@ needs a policy granting `merge_queue_pause=write`, and a command whose request
 the token does not grant gets Mergify's `403`. A token given in steps 1 to 3
 still wins.
 
+`mergify auth token` prints the credential of steps 2 and 3, alone on standard
+output, for a script that calls the Mergify API itself. With neither, it prints
+nothing there and exits 8. It exchanges no ID token.
+
+```shell
+token=$(mergify auth token) || exit
+curl -H @- "${MERGIFY_API_URL:-https://api.mergify.com}/v1/repos/owner/repo/merge-queue/status" <<EOF
+Authorization: Bearer $token
+EOF
+```
+
 A GitHub token (`GITHUB_TOKEN`, `gh auth token`) is no longer a fallback: the
 Mergify API is dropping GitHub tokens, and a command with none of the credentials
 above fails and says how to get one. Run `mergify auth login`, or set
