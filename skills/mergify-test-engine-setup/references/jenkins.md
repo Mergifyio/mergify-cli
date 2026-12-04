@@ -58,5 +58,6 @@ mergify ci junit-process --test-exit-code "$exit_code" junit.xml
 '''
 ```
 
-The Mergify Jenkins plugin (job metrics for CI Insights) is separate: it is
-installed in Manage Jenkins, not in the repository.
+The Mergify Jenkins plugin is not part of this setup: it sends job metrics to
+CI Insights, which is Sunset and removed on 2027-06-30, so do not install it
+for Test Engine.

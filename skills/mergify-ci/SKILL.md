@@ -101,7 +101,7 @@ On GitHub Actions, a job granted `id-token: write` needs no key (see [GitHub Act
 `FILES` can be individual paths or quoted glob patterns (e.g. `'reports/**/*.xml'`). Always quote the pattern so Mergify expands it rather than the shell — this is the recommended approach for large, sharded test suites.
 
 **Key options:**
-- `--token` / `-t` (env: `MERGIFY_TOKEN`) -- CI Insights application key
+- `--token` / `-t` (env: `MERGIFY_TOKEN`) -- Mergify `ci` application key
 - `--repository` / `-r` -- Repository full name (auto-detected from the CI provider, then the git remote)
 - `--tests-target-branch` / `-b` -- Branch used for quarantine evaluation. Auto-detected per CI provider: GitHub Actions (`GITHUB_BASE_REF` → `GITHUB_HEAD_REF` → `GITHUB_REF_NAME`), Buildkite (`BUILDKITE_PULL_REQUEST_BASE_BRANCH` → `BUILDKITE_BRANCH`), CircleCI (the base of the open pull request whose head is `CIRCLE_SHA1`, as Mergify knows it, unless `CIRCLE_BRANCH` is the repository's default branch → `CIRCLE_BRANCH`), Jenkins (`CHANGE_TARGET` → `GIT_BRANCH`), then the checked-out branch. On a branch of GitHub's merge queue (`gh-readonly-queue/<base>/pr-…`), whatever the provider, the branch it merges into. Without one, quarantine is off for the run: the results are still uploaded, and every failure blocks.
 - `--api-url` / `-u` (env: `MERGIFY_API_URL`) -- Mergify API URL (default: `https://api.mergify.com`)
@@ -254,7 +254,7 @@ mergify ci scopes-send -s frontend -p 123 --head-sha "$PR_HEAD_SHA"
 - `--scope` / `-s` -- Scope name (repeatable)
 - `--scopes-json` -- JSON file containing scopes (output of `mergify ci scopes --write`)
 - `--scopes-file` -- Plain-text file with one scope per line
-- `--head-sha` -- Head SHA the scopes were computed for, 40 hexadecimal characters (auto-detected under GitHub Actions pull request events, Buildkite, CircleCI and Jenkins pull request builds; required elsewhere)
+- `--head-sha` -- Head SHA the scopes were computed for, 40 hexadecimal characters, or 64 in a SHA-256 repository (auto-detected under GitHub Actions pull request events, Buildkite, CircleCI and Jenkins pull request builds; required elsewhere)
 - `--all` -- Declare the pull request impacts every scope. The merge queue treats it as a barrier: never batched or run in parallel with other pull requests. The concrete scopes are still sent alongside the flag.
 
 ### Adding scopes to the file patterns
