@@ -4,7 +4,7 @@
     "name": "Mergify"
   },
   "metadata": {
-    "description": "Mergify CLI skills for stacked PRs, merge queues, CI insights, scheduled freezes, and configuration management"
+    "description": "Mergify CLI skills for stacked PRs, merge queues, Test Engine, scheduled freezes, and configuration management"
   },
   "plugins": [
     {
