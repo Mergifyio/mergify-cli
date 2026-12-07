@@ -1,6 +1,6 @@
 ---
 name: mergify-test-engine-setup
-description: Set up Mergify Test Engine in a repository so every CI job that runs tests sends its results to Mergify — detect the test frameworks, CI provider and test jobs, install the Mergify test plugin (pytest, RSpec, Minitest, Vitest, Playwright, Jest, Mocha) or wire a JUnit report upload for any other framework, let the jobs reach Mergify (GitHub Actions jobs with their ID token through an OIDC trust policy written with `mergify oidc`, else MERGIFY_TOKEN from the CI secret store), and open the pull request. Use when asked to set up Test Engine, test result reporting (which older docs called CI Insights), flaky test detection, quarantine or test retry in a repository. Works without the mergify CLI installed locally, which then can neither write a trust policy nor check the results.
+description: Set up Mergify Test Engine in a repository so every CI job that runs tests sends its results to Mergify — detect the test frameworks, CI provider and test jobs, install the Mergify test plugin (pytest, RSpec, Minitest, Vitest, Playwright, Jest, Mocha) or wire a JUnit report upload for any other framework, let the jobs reach Mergify (GitHub Actions jobs with their ID token through an OIDC trust policy written with `mergify oidc`, else MERGIFY_TOKEN from the CI secret store), and open the pull request. Use when asked to set up Test Engine, test result reporting (which older docs called CI Insights), flaky test detection, quarantine or test retry in a repository. Works without the mergify CLI installed locally, which then can neither write a trust policy, turn Test Engine on, nor check the results.
 ---
 
 # Set Up Mergify Test Engine
@@ -203,8 +203,14 @@ unless Dependabot's list already has it: Dependabot's pull requests run the
 tests but never see Actions secrets, even organization ones. On another
 CI, the CI reference's "The key" section says where it goes.
 
-The repository also needs **Test Engine turned on** in the Mergify dashboard.
-Without it, uploads are refused while CI stays green.
+The repository also needs **Test Engine turned on**: without it, uploads are
+refused while CI stays green. When `test_engine` is not among the products
+`mergify products list --repository <owner>/<repository>` gives, turn it on
+with `mergify products enable test_engine --repository <owner>/<repository>`,
+which takes write access to the repository. A CLI that rejects `products` as
+an unrecognized subcommand is older than this skill (`mergify-cli-upgrade`
+skill). Without a CLI that has it, the user turns Test Engine on in the
+Mergify dashboard.
 
 ## 9. Test retry
 

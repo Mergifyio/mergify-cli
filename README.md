@@ -206,6 +206,8 @@ Every command group maps to a section of the
   maintenance. [Docs](https://docs.mergify.com/merge-protections/freeze/)
 - **`mergify config`** — Validate your configuration and simulate actions
   before you merge. [Docs](https://docs.mergify.com/configuration/file-format/#validating-with-the-cli)
+- **`mergify products`** — List the Mergify products enabled on a
+  repository, and enable or disable them.
 - **`mergify self-update`** — Update the CLI to the latest release.
 - **`mergify completions <shell>`** — Print a shell completion script
   ([see below](#shell-completions)).
