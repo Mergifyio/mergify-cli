@@ -9,7 +9,7 @@ description: Use Mergify merge queue to queue/dequeue PRs, to monitor and inspec
 
 The merge queue serializes PR merges, running CI on temporary merge commits to catch integration failures before they reach the target branch. Queue or dequeue a PR with `mergify queue add` / `mergify queue remove` (or a comment on the PR), and use the CLI to monitor queue state, inspect individual PRs, and manage the queue.
 
-`mergify queue show <PR>` reports on a PR that is **no longer** in the queue too — whether it was dequeued, merged by the queue, or never queued, and why — so start there for a PR that vanished from the queue. See [Diagnosing a dequeued PR](#diagnosing-a-dequeued-pr); the GitHub-side surfaces documented there are the fallback for when the CLI cannot read the activity log.
+Read a PR's status through the CLI, whatever its state: `mergify queue show <PR> --json` first, which also reports on a PR that is **no longer** in the queue (dequeued, merged by the queue, or never queued, and why). See [Reading a PR's status](#reading-a-prs-status). The `Mergify Merge Queue` check run and the status comment on GitHub are the [fallback](#when-the-cli-cannot-answer) for when the CLI is missing or cannot log in.
 
 ## Queuing and Dequeuing a PR
 
@@ -102,47 +102,107 @@ mergify queue unpause                # Resume the queue
 
 That is the whole `queue` group: `status`, `show`, `add`, `remove`, `pause`, `unpause`. The reason a PR was dequeued comes from `queue show` on a PR that has left the queue, not from a flag. For the full queue *trail* (every enter / checks / leave event, not just the last exit), use `mergify events --pr <PR> --since 90d` — see the `mergify-events` skill.
 
-## Is the PR queued, dequeued, or never queued?
+## Reading a PR's status
 
-Start here — the rest of the workflow branches on this answer.
+Read it through the CLI, whatever state the PR is in: waiting for its batch, checks running, paused, frozen, bisecting, merged or dequeued. Use `--json`: its fields are the Mergify API's, a contract, while the human render is written for people and leaves some out. Three commands answer, in this order:
 
-`mergify queue show <PR>` answers all four cases. A PR with no queue entry is a normal answer, not an error: the command prints a notice and **exits 0** in every case below.
+1. `mergify queue show <PR> --json`: the PR itself, in the queue or not.
+2. `mergify queue status --json`: its batch and the queue, for a PR in the queue.
+3. `mergify events --pr <PR> --since 90d --json`: its history.
 
-| `queue show` result | Meaning |
+The GitHub side (the `Mergify Merge Queue` check run, the status comment) is the [fallback](#when-the-cli-cannot-answer): for when `mergify` is not installed, when it has no credential and your user cannot log in, and for the one state the CLI does not report yet, a queue request [still waiting for its queue conditions](#a-queue-request-not-in-the-queue-yet).
+
+### 1. The PR: `mergify queue show <PR> --json`
+
+A PR in the queue answers with its entry:
+
+| Field | Meaning |
 |---|---|
-| `PR #N` block with position / CI state | The PR **is in the queue** |
-| `PR #N was dequeued <when>` + a `Dequeue code` | It **left the queue without merging** — see the reason table |
-| `PR #N was merged by the merge queue <when>` | It left the queue **by merging**. Not a dequeue |
-| `PR #N is not in the merge queue` | **No queue activity in the retained window** — never queued, aged out, or not a real PR number |
+| `queue_rule_name`, `priority_rule_name`, `queued_at`, `position` | Its queue rule, priority rule, when it entered, where it stands (0 is next) |
+| `estimated_time_of_merge` | When it should merge; `null` when there is no estimate |
+| `checks_timeout_at` | When the queue gives up on its checks (`null` when no timeout applies). Watch it to see a `CHECKS_TIMEOUT` coming |
+| `waiting_reason` | Why no batch holds it yet, `null` once one does: `code` (below) and the `pull_request_numbers` it waits on |
+| `mergeability_check` | Its batch's checks, `null` while no batch holds it |
+| `mergeability_check.ci_state` | `pending`, `success` or `failed` |
+| `mergeability_check.checks[]` | Every check: `name`, `state`, `details_url` (the job log), `url` (the check itself) |
+| `mergeability_check.conditions_evaluation` | The merge conditions as its batch read them: a tree of `label`, `match`, `subconditions` |
+| `mergeability_check.queue_pull_request_number`, `head_sha`, `queue_branch_name` | Where its checks run: a draft PR, a queue branch's head, or the PR itself |
 
-Under `--json`, a PR that is not currently queued carries `queued: false` plus a `dequeued` discriminator:
+`waiting_reason.code`:
+
+| `code` | It waits for |
+|---|---|
+| `waiting_for_batch` | A batch still filling: it starts once full or after the queue rule's `batch_max_wait_time` |
+| `waiting_for_checks_slot` | A free check slot: every parallel slot is taken by the batches ahead |
+| `waiting_for_scope_capacity` | Room in its `scopes`, which check as many batches as they may |
+| `waiting_for_schedule` | The schedule in its queue rule's merge conditions to open |
+| `waiting_for_bisection` | The batches ahead that failed to be bisected or requeued (`pull_request_numbers`); every scope waits when `blocks_every_scope` is `true` |
+| `conflict_with_pull_requests_ahead` | The PRs ahead it conflicts with to leave their batch. If one merges instead, it is dequeued to be updated |
+| `conflict_with_base_branch` | Nothing it can wait out: it conflicts with the base branch itself. Update it, or it is dequeued |
+| `waiting_for_stack_predecessor` | The PRs it is stacked on, which cannot share its batch, to start their checks (or to merge, in `isolated` mode) |
+| `waiting_for_held_stack_predecessor` | The PRs it is stacked on, held out of every batch themselves: their own `waiting_reason` says why |
+| `waiting_for_base` | A base branch change: it, or a PR it is stacked on, targets another branch than the queue's |
+
+Its failing checks and their job logs, while it is still queued:
+
+```bash
+mergify queue show 1234 --json \
+| jq '[.mergeability_check.checks[]?
+       | select(.state | IN("failure", "error", "timed_out", "action_required"))
+       | {name, state, log: (.details_url // .url)}]'
+```
+
+A PR that is not in the queue answers too, with **exit 0**, `queued: false` and a `dequeued` discriminator:
+
+| `queue show` (human) | `--json` | Meaning |
+|---|---|---|
+| `PR #N` block with position / CI state | `queued` absent, the fields above | The PR **is in the queue** |
+| `PR #N was dequeued <when>` + a `Dequeue code` | `dequeued: true` | It **left the queue without merging**: see [A dequeued PR](#a-dequeued-pr) |
+| `PR #N was merged by the merge queue <when>` | `dequeued: false`, `queue_leave.metadata.merged: true` | It left the queue **by merging**. Not a dequeue |
+| `PR #N is not in the merge queue` | `dequeued: false`, `queue_leave: null` | **No queue session in the retained window**: never queued, aged out, a typo'd number, or a [queue request still waiting](#a-queue-request-not-in-the-queue-yet) |
+| `PR #N is not in the merge queue` + a warning on stderr | `dequeued: null`, `queue_leave_error` | The activity log could not be read (a token scoped to the merge queue can be refused it). **Not** "never queued": fall back to the [GitHub side](#when-the-cli-cannot-answer) |
 
 ```bash
 mergify queue show 1234 --json | jq -e '.queued == false' >/dev/null && echo "not in queue"
 ```
 
-- `dequeued: true` — left without merging; the raw leave event is under `queue_leave`
-- `dequeued: false` — merged by the queue, or never queued (`queue_leave` tells the two apart: `null` means never queued)
-- `dequeued: null` — the lookup itself failed, and `queue_leave_error` says why. **Not** the same as "never queued" — fall back to the GitHub-side surfaces rather than concluding anything
+History goes back **90 days** (the activity log's retention), so an older dequeue reads as "no activity". The command does not check that the PR exists: confirm a number is real (`gh pr view <PR>`) before concluding it was never queued.
 
-`queue_leave_head_sha` carries the head the diagnosis describes. **Compare it against the PR's current head before reporting anything from it** — a dequeue is often *caused* by a push, so its failing checks routinely belong to a commit the PR no longer has:
+Do not use the presence of a `Mergify Merge Queue` check run as the test: a PR that merely *matches* the queue conditions gets one titled `Waiting for queue conditions` without ever being queued.
+
+### 2. Its batch and the queue: `mergify queue status --json`
+
+What the queue is doing with a queued PR (preparing its batch, running its checks, holding it for a freeze, bisecting a failure) is its batch's state, which `queue show` does not carry, and a pause is the whole queue's. Read both from `queue status`, with `--branch <base>` when the PR's base branch is not the repository's default branch:
 
 ```bash
-mergify queue show 1234 --json | jq -r '.queue_leave_head_sha'   # 31b4a485b8ce…
-gh pr view 1234 --json headRefOid -q .headRefOid                 # 340361aae580…  → superseded, stay quiet
+mergify queue status --json \
+| jq --argjson pr 1234 '{
+    pause,
+    batch: ([.batches[] | recurse(.sub_batches[]?)
+             | select(any(.pull_requests[]; .number == $pr))] | last
+            | if . == null then null
+              else {status, checks_timeout_at, freezes, frozen_batch_ahead,
+                    awaited_stack_predecessors, failure, sub_batches: (.sub_batches | length)}
+              end),
+    forming: ([.forming_batches[]? | select(.pull_request_numbers | index($pr))] | first)
+  }'
 ```
 
-Two limits to keep in mind. History goes back **90 days** (the activity log's retention), so an older dequeue reads as "no activity". And the command does not check that the PR exists, so a typo'd number prints the same "not in the merge queue" notice — confirm the PR is real (`gh pr view <PR>`) before concluding it was never queued.
+- `pause`: the queue is paused when it is not `null`: `reason`, `paused_at`. A paused queue starts and merges nothing until someone unpauses it.
+- `batch.status.code`: what its batch is doing, one of the [Queue States](#queue-states). `retries` / `max_retries` count the retries of its failing checks.
+- `batch.freezes[]`: the scheduled freezes holding a `frozen` batch, `name` and `reason`.
+- `batch.frozen_batch_ahead.pull_request_numbers`: a frozen batch ahead that holds this one back.
+- `batch.awaited_stack_predecessors`: the stacked PRs whose merge its passed batch waits for.
+- `batch.failure`: the batch's checks failed and the PR to blame is not known yet: `dequeue_code` and the `checks` to blame. While it is `bisecting`, its `sub_batches` are the halves under test, the innermost holding this PR.
+- `forming`: the PR waits in a batch still filling: its `pull_request_numbers`, `max_batch_slots`, and `batch_max_start_at`, when it starts at the latest.
 
-Do not use the presence of a `Mergify Merge Queue` check run as the test — a PR that merely *matches* the queue conditions gets one titled `Waiting for queue conditions` without ever being queued. A [status comment](#4-the-status-comment) shows that a queue request was made, and its payload's `state` says how far it went (`waiting`: the PR has not entered the queue). Its absence proves nothing, since the comment can be turned off per repository. The pre-queue "Queue this pull request" offer comment is not a status comment and carries no payload.
+### 3. Its history: `mergify events --pr <PR> --since 90d --json`
 
-## Diagnosing a dequeued PR
+The trail behind the state, newest first, in these event types: `action.queue.enter`, `action.queue.checks_start`, `action.queue.checks_end` (`aborted` with an `abort_code`: the checks stopped before they finished, which is not a dequeue; only an `action.queue.leave` says the PR left), `action.queue.conflict_deferred`, `action.queue.batch_bisection_start` / `action.queue.batch_bisection_end` (`bisection_depth` + 1 is the bisection round), `action.queue.leave`, and the `command.queue` / `command.dequeue` requests. It holds the newest 100 events: when `.truncated` is `true`, run it again with a larger `--limit` before reading the older ones as missing. See the `mergify-events` skill.
 
-Four surfaces carry the reason. Prefer them in this order.
+### A dequeued PR
 
-### 1. `mergify queue show <PR>` (start here)
-
-On a PR that is no longer queued, `queue show` reads the PR's last merge-queue exit and renders it:
+On a PR that left the queue, `queue show` reads its last merge-queue exit and renders it:
 
 ```
 PR #37823 was dequeued 24m ago
@@ -164,98 +224,50 @@ PR #37823 was dequeued 24m ago
   Fix the cause above, then comment `@mergifyio queue` on the pull request.
 ```
 
-That is the engine's own explanation plus the failing checks **with their job-log URLs** — go straight to the failing job rather than hunting for it. The explanation is capped at 12 lines in compact mode; add `-v` for the whole thing (a `PR_DEQUEUED` reason embeds the full unmet-condition tree, which runs to dozens of lines).
+That is the engine's own explanation plus the failing checks **with their job-log URLs**: go straight to the failing job rather than hunting for it. The explanation is capped at 12 lines in compact mode; add `-v` for the whole thing (a `PR_DEQUEUED` reason embeds the full unmet-condition tree, which runs to dozens of lines). Its last line is the same for every code: take the way back from the [reason table](#dequeue-reasons-and-what-to-do-next) instead.
 
-`Head SHA` is the commit all of that describes. If it is not the PR's current head, the report is about a commit that has since been replaced — the checks above may already be green again. Check it before acting on the failure.
-
-`--json` gives the same thing machine-readably: `dequeued`, plus `queue_leave` carrying the raw event, so read `dequeue_code`, `reason`, and `unsuccessful_checks[].details_url` from `.queue_leave.metadata`. Use the promoted `queue_leave_head_sha` for the staleness check above.
-
-Reading the activity log is **best-effort**: a token scoped to the merge queue can be refused the repository's event log (403). The command then degrades to the plain "not in the merge queue" notice plus a warning on stderr, and reports `dequeued: null` — that is the signal to fall through to the surfaces below, not a statement that the PR was never queued.
-
-### 2. The Mergify activity log (what surface 1 reads underneath)
-
-`GET /v1/repos/{owner}/{repo}/logs` returns the queue lifecycle events, newest first. `queue show` calls this for you, and `mergify events --pr <PR> --since 90d` (the `mergify-events` skill) browses the whole lifecycle from the CLI — including every event type, not just queue ones. Go direct with `curl` only when it degrades (403 above, with a token that can read the log) or from somewhere the CLI is not installed:
-
-`MERGIFY_TOKEN` must hold a Mergify token: a GitHub token is being
-dropped from the Mergify API. When it is unset, the recipe takes the
-credential `mergify auth login` stored, from `mergify auth token`. Never run
-`mergify auth token` on its own: it prints your user's credential into the
-transcript.
+Under `--json`, `queue_leave` is the raw `action.queue.leave` event:
 
 ```bash
-MERGIFY_TOKEN=${MERGIFY_TOKEN:-$(mergify auth token)}
-REPO=owner/repo
-PR=1234
-FROM=$(date -u -d '90 days ago' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -v-90d +%Y-%m-%dT%H:%M:%SZ)
-
-curl -sS -H @- \
-  "https://api.mergify.com/v1/repos/$REPO/logs?pull_request=$PR&event_type=action.queue.leave&received_from=$FROM" <<EOF |
-Authorization: Bearer ${MERGIFY_TOKEN:?set a Mergify token}
-EOF
-jq 'if .events == [] then "no leave event in window — never queued (or aged out)"
-      else .events[0].metadata
-           | {merged, dequeue_code, reason,
-              failing: [.unsuccessful_checks[]? | {name, state, details_url}]}
-      end'
+mergify queue show 1234 --json \
+| jq '{dequeued, head: .queue_leave_head_sha, left_at: .queue_leave.received_at}
+      + (.queue_leave.metadata // {}
+         | {merged, dequeue_code, reason, queue_name, conflicting_files,
+            conflicting_pull_request_numbers, conflict_resolution_advice,
+            failing: [.unsuccessful_checks[]? | {name, state, log: (.details_url // .url)}]})'
 ```
 
-The header goes through standard input, so the key stays out of the process list and `set -x` traces.
+- `dequeue_code`: why, per the [reason table](#dequeue-reasons-and-what-to-do-next); `reason`: the engine's explanation, in markdown.
+- `unsuccessful_checks[].details_url`: **the failing CI job's log**.
+- `conditions_evaluation`: the merge conditions as the batch last read them, for a PR dequeued because they stopped matching.
+- `conflicting_files`, `conflicting_branch`, `conflicting_pull_request_numbers`, `conflict_resolution_advice`: a conflict, laid out without parsing `reason`. See [Conflicts](#conflicts).
 
-```json
-{
-  "merged": false,
-  "dequeue_code": "CHECKS_FAILED",
-  "reason": "The merge conditions cannot be satisfied due to failing checks\n\n- `ci-gate`",
-  "failing": [
-    {
-      "name": "ci-gate",
-      "state": "failure",
-      "details_url": "https://github.com/owner/repo/actions/runs/28589756829/job/84771312071"
-    }
-  ]
-}
-```
-
-Read it as:
-
-- `"events": []` / `size: 0` → no leave event in the window → the PR was **never queued** (or the event aged out; see the window rule below).
-- `merged: true` → it left the queue **by merging**. Not a dequeue.
-- `merged: false` → it was **dequeued**; `dequeue_code` says why (see the reason table).
-- `unsuccessful_checks[].details_url` → **direct link to the failing CI job log**. This is how you reach the CI failure after the PR has left the queue.
-
-Two traps that make this silently return nothing:
-
-- **`received_from` is required in practice.** The window defaults to the *last 24 hours*. A dequeue from last week returns `size: 0` with no error, which reads exactly like "never queued". Always pass `received_from`.
-- **The window may not exceed 93 days** (retention is 90 days) or the call fails with `422 'received_from' and 'received_to' cannot span more than 93 days`.
-
-Same endpoint, other useful filters: `&outcome=failure` restricts leave events to dequeues (a merge is `success`); drop `event_type` to see the whole lifecycle (`action.queue.enter`, `checks_start`, `checks_end`, `leave`).
-
-### 3. The `Mergify Merge Queue` check run
-
-The check-run **title** names the reason directly, and its summary is the full queue report:
+`queue_leave_head_sha` (`Head SHA` in the human render) is the commit all of that describes. **Compare it with the PR's current head before reporting anything from it**: a dequeue is often *caused* by a push, so its failing checks routinely belong to a commit the PR no longer has.
 
 ```bash
-SHA=$(gh pr view $PR --repo $REPO --json headRefOid -q .headRefOid)
-gh api "repos/$REPO/commits/$SHA/check-runs" \
-  -q '.check_runs[] | select(.name=="Mergify Merge Queue") | {conclusion, title: .output.title, summary: .output.summary}'
+mergify queue show 1234 --json | jq -r '.queue_leave_head_sha'   # 31b4a485b8ce…
+gh pr view 1234 --json headRefOid -q .headRefOid                 # 340361aae580…  → superseded, stay quiet
 ```
 
-Titles map to state without any parsing:
+### A queue request not in the queue yet
 
-| `output.title` | State |
-|---|---|
-| `Dequeued — <reason>` (conclusion `neutral`) | Dequeued, reason in the title |
-| `Dequeued from merge queue` (conclusion `neutral`) | Dequeued, but the reason did not resolve to a named code — use surface 1 |
-| `Merged via merge queue` (conclusion `success`) | Merged by the queue |
-| `Waiting for queue conditions`, `Checks …`, `In merge queue` | Still in the lifecycle |
+A queue request made with `mergify queue add`, `@mergifyio queue` or a rule's `queue` action enters the queue only once the PR meets its queue rule's queue conditions. Until then `queue show` reports it as not in the queue: `queue_leave: null`, or the leave of an earlier session. A `command.queue` event newer than that leave (`mergify events --pr <PR> --since 90d --type command.queue --json`) shows a request was made since, but not whether it still waits nor on which conditions. For that, read the check run titled `Waiting for queue conditions` or the status comment's `state: waiting` and its `required_conditions`, on the [GitHub side](#when-the-cli-cannot-answer). A request cancelled before the PR entered leaves no comment payload.
 
-Caveat: the check run lives on the **head SHA it was written against**. If the dequeue was caused by a push (`PULL_REQUEST_UPDATED`, `DRAFT_PULL_REQUEST_CHANGED`), the current head has a *fresh* check run and the dequeue report sits on the previous SHA. Use surface 1 or 4 in that case — surface 1 names the SHA (`Head SHA` / `queue_leave_head_sha`), so it is the one that lets you *detect* the mismatch rather than fall into it. Note also that `gh pr view --json statusCheckRollup` returns a null `title` — go through `gh api .../check-runs` as above.
+## When the CLI cannot answer
 
-### 4. The status comment
+Read the GitHub side when `mergify` is not installed, when it has no Mergify credential and your user cannot log in (see [below](#when-a-command-says-there-is-no-mergify-credential): ask them first), when `queue show` reports `dequeued: null`, and for a [queue request not in the queue yet](#a-queue-request-not-in-the-queue-yet).
 
-`mergify[bot]` posts one status comment per queue session and edits it as the PR moves through the queue, so **read the last one**. It survives pushes, which makes it the most robust GitHub-side surface.
+### The status comment
 
-Read its hidden payload, not its prose. The headings and sentences are written for people, and their wording changes; the payload is a versioned schema. It opens the comment, as one line of JSON between two marker lines inside an HTML comment:
+`mergify[bot]` posts one status comment per queue session and edits it as the PR moves through the queue, so **read the last one**. It survives pushes. Read its hidden JSON, not its prose: the sentences are written for people and their wording changes, the JSON is a versioned schema.
+
+A comment carries up to two blocks. The newer one is a single line, its `<`, `>` and `&` written as the JSON escapes `<`, `>` and `&`, which a JSON parser reads back:
+
+```
+<!-- mergify:report {"schema": "mergify.report/2", "kind": "merge_queue.status", "state": "dequeued", ...} -->
+```
+
+The older one, which an older Mergify (on-premise installs) writes alone, sits between two marker lines:
 
 ```
 <!---
@@ -266,23 +278,25 @@ DO NOT EDIT
 -->
 ```
 
-No other Mergify comment carries this block, so it is also how to pick the status comment out of the others:
+Read the first when it is there, the second otherwise. No other Mergify comment carries either block, so it also picks the status comment out of the others:
 
 ```bash
 gh api --paginate --slurp "repos/$REPO/issues/$PR/comments" \
-| jq '[.[][] | select(.user.login=="mergify[bot]") | .body
-       | capture("-\\*- Mergify Payload -\\*-\\n(?<json>.*)\\n-\\*- Mergify Payload End -\\*-")
-       | .json | fromjson] | last'
+| jq '[.[][] | select(.user.login == "mergify[bot]") | .body
+       | (capture("<!-- mergify:report (?<json>\\{.*\\}) -->") | .json | fromjson)
+         // (capture("-\\*- Mergify Payload -\\*-\\n(?<json>.*)\\n-\\*- Mergify Payload End -\\*-")
+             | .json | fromjson)]
+      | last'
 ```
 
-`null` means no comment on the PR carries a payload. `--paginate` matters: the endpoint returns 30 comments per page and the newest are on the *last* page, so without it `last` silently hands you a stale status comment (or none) on any PR with real discussion. `--slurp` collects the pages into an array of arrays — hence `.[][]` to flatten — and is incompatible with `-q`, so the filter goes through `jq` instead.
+`null` means no comment on the PR carries either. `--paginate` matters: the endpoint returns 30 comments per page and the newest are on the *last* page, so without it `last` silently hands you a stale status comment (or none) on any PR with real discussion. `--slurp` collects the pages into an array of arrays, hence `.[][]` to flatten, and is incompatible with `-q`, so the filter goes through `jq` instead.
 
-`version` is `1`. Ignore keys you do not know: new ones are added without changing the version.
+Ignore keys you do not know: new ones are added without changing `schema` or `version`. Both blocks share these fields:
 
 | `state` | Meaning |
 |---|---|
-| `waiting` | A queue request was made, but the PR has not entered the queue yet |
-| `checking` | In the queue. `step` says what the queue is doing with it: `checks_running`, `waiting_for_batch`, `waiting_for_checks_slot`, `waiting_for_previous_batches`, `waiting_for_schedule`, `ready_to_merge`, … |
+| `waiting` | A queue request was made, but the PR has not entered the queue yet. `required_conditions` are its queue conditions, met or not |
+| `checking` | In the queue. `step` says what the queue is doing with it: `checks_running`, `preparing`, `waiting_for_batch`, `waiting_for_checks_slot`, `waiting_for_previous_batches`, `waiting_for_schedule`, `conflict_deferred`, `ready_to_merge`, … |
 | `paused` | In the queue, and the queue is paused: `pause.reason`, `pause.since` |
 | `frozen` | In the queue, its batch held by a freeze: `freeze.name`, when a single freeze holds it |
 | `bisecting` | Its batch failed and is being split to find the PR that broke it: round `bisection.round` of `bisection.max_rounds` |
@@ -291,26 +305,76 @@ gh api --paginate --slurp "repos/$REPO/issues/$PR/comments" \
 
 A `state` missing from this table is newer than this skill: use `mergify queue show <PR>` for it.
 
-`dequeue_reason`, on a `dequeued` payload whose reason has a named code:
+`dequeue_reason`, on a `dequeued` payload whose reason has a named code: `code` (the `dequeue_code` of the [reason table](#dequeue-reasons-and-what-to-do-next)), `label` (the code in words), `message` (the reason in one sentence), `checks` (the failing checks' names, at most 10) and `checks_count` (how many failed in all), `by` (who removed it, for a removal by hand, when known), `conditions` (the merge conditions when it left, for a PR dequeued because they stopped matching; each node has `description`, `match` and `subconditions`).
 
-- `code`: the `dequeue_code` of the [reason table](#dequeue-reasons-and-what-to-do-next)
-- `label`: the code in words; `message`: the reason in one sentence
-- `checks`: the failing checks' names, at most 10; `checks_count`: how many failed in all
-- `by`: who removed it, for a removal by hand, when known
-- `conditions`: the merge conditions as they stood when it left, for a PR dequeued because they stopped matching. Each node has `description`, `match` and `subconditions`
+The other shared fields: `queue_rule_name`, `queued_at`, `estimated_time_of_merge` (while queued, to the minute), `speculative_check_pr` (the draft PR running its checks, when there is one), `required_conditions` (the merge conditions while its checks run, same nodes as above), `blocked_by` (the PRs it waits on), `checks` (`attempt`, `max_attempts`, `timeout_at`) and `batch` (`size`, `target`, `max`, `proceeds_at`) while it waits for a batch to fill.
 
-The other fields: `queue_rule_name`, `queued_at`, `estimated_time_of_merge` (while queued, to the minute), `speculative_check_pr` (the draft PR running its checks, when there is one), `required_conditions` (the merge conditions while its checks run, same nodes as above), `blocked_by` (the PRs ahead it waits on), `checks` (`attempt`, `max_attempts`, `timeout_at`) and `batch` (`size`, `target`, `max`, `proceeds_at`) while it waits for a batch to fill.
+Only the `mergify.report/2` block has these:
 
-The payload carries no job-log URLs. Get them from surface 1 or 2 (`unsuccessful_checks[].details_url`).
+- `failing_checks[]`: `name`, `result`, and `url`, **the job log**, else the check; `failing_checks_count` counts them all.
+- `notes[]`: what the comment says besides the state, each a `title` and `lines` in markdown: the reason, whether the failure is the PR's own, and the ways back under `To get back in the queue`.
+- `waiting_for`: the unmet conditions, then whatever else it waits for, one markdown line each.
+- `timeline[]`: its steps so far, each `title`, `status` (`done`, `failed`, `current`, `pending`, `stopped`, `merged`), `at` in `time_zone`, and `depth` for a step inside the one above.
+- `pull_request`, `heading`, `summary`, `links.dashboard`.
+
+The older block has no job-log URLs: get them from `queue show` or the API below.
 
 Caveats:
 
 - The comment can be turned off per repository (`merge_queue.status_comments: none`, or `outcomes` to post only when the PR leaves the queue). Absence of a comment does not prove the PR was never queued.
-- A queue request cancelled before the PR entered the queue rewrites its comment without a payload, and a comment too long for GitHub with the payload drops it. The filter above skips those comments, so its `last` can be an older session's: `mergify queue show <PR>` has no such gap.
+- A comment too long for GitHub drops the condition trees from the `mergify.report/2` block (`required_conditions` empty) and keeps them in the older block beside it, or drops its blocks altogether. A queue request cancelled before the PR entered the queue rewrites its comment without them. The filter above skips a comment with no block, so its `last` can be an older session's: `mergify queue show <PR>` has no such gap.
+
+### The `Mergify Merge Queue` check run
+
+The check-run **title** names the state, and its summary is the full queue report:
+
+```bash
+SHA=$(gh pr view $PR --repo $REPO --json headRefOid -q .headRefOid)
+gh api "repos/$REPO/commits/$SHA/check-runs" \
+  -q '.check_runs[] | select(.name=="Mergify Merge Queue") | {conclusion, title: .output.title, summary: .output.summary}'
+```
+
+| `output.title` | State |
+|---|---|
+| `Dequeued — <reason>` (conclusion `neutral`) | Dequeued, reason in the title |
+| `Dequeued from merge queue` (conclusion `neutral`) | Dequeued, but the reason did not resolve to a named code |
+| `Merged via merge queue` (conclusion `success`) | Merged by the queue |
+| `Waiting for queue conditions` | Not in the queue: it does not meet its queue conditions yet, whether or not someone queued it. The summary lists them |
+| `Checks …`, `In merge queue` | In the queue |
+
+Caveat: the check run lives on the **head SHA it was written against**. If the dequeue was caused by a push (`PULL_REQUEST_UPDATED`, `DRAFT_PULL_REQUEST_CHANGED`), the current head has a *fresh* check run and the dequeue report sits on the previous SHA: read the status comment instead. `gh pr view --json statusCheckRollup` returns a null `title`: go through `gh api .../check-runs` as above.
+
+### The API, without the CLI
+
+The API the CLI reads answers the same, for a Mergify token without the `mergify` binary, or one that can read the activity log where the CLI's could not (`dequeued: null`): `GET /v1/repos/{owner}/{repo}/merge-queue/pull/{number}` (404 when the PR is not in the queue), `GET /v1/repos/{owner}/{repo}/merge-queue/status`, and `GET /v1/repos/{owner}/{repo}/logs`.
+
+`MERGIFY_TOKEN` must hold a Mergify token: a GitHub token is being
+dropped from the Mergify API. When it is unset and `mergify` is installed, the recipe takes the
+credential `mergify auth login` stored, from `mergify auth token`. Never run
+`mergify auth token` on its own: it prints your user's credential into the
+transcript.
+
+```bash
+REPO=owner/repo
+PR=1234
+FROM=$(date -u -d '90 days ago' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -v-90d +%Y-%m-%dT%H:%M:%SZ)
+
+curl -sS -H @- \
+  "https://api.mergify.com/v1/repos/$REPO/logs?pull_request=$PR&event_type=action.queue.leave&received_from=$FROM" <<EOF |
+Authorization: Bearer ${MERGIFY_TOKEN:-$(mergify auth token)}
+EOF
+jq 'if .events == [] then "no leave event in window — never queued (or aged out)"
+      else .events[0].metadata
+           | {merged, dequeue_code, reason,
+              failing: [.unsuccessful_checks[]? | {name, state, details_url}]}
+      end'
+```
+
+The header goes through standard input and the token is expanded only inside it, so the key stays out of the process list and `set -x` traces. Two traps make `/logs` silently return nothing: the window defaults to the *last 24 hours*, so always pass `received_from`; and it may not span more than 93 days (`422`).
 
 ## Dequeue reasons and what to do next
 
-`dequeue_code` values and the action they call for. For a code not listed here, read the reason Mergify gives (`reason` on the leave event, `dequeue_reason.message` in the status comment's payload) and the next steps the status comment lists under it, rather than guessing.
+`dequeue_code` values and the action they call for. For a code not listed here, read the reason Mergify gives (`reason` on the leave event, `dequeue_reason.message` in the status comment's JSON) and the ways back the status comment lists under `To get back in the queue` (its `notes` in the `mergify.report/2` block), rather than guessing.
 
 | `dequeue_code` | What happened | What to do next |
 |---|---|---|
@@ -369,7 +433,7 @@ Use `mergify queue show <PR_NUMBER>` to check why a PR is stuck or how it's prog
 - **Conditions**: which conditions are met and which are blocking
 - Use `-v` (verbose) for the full checks table and conditions tree
 
-`-v` lists check **names and states only — no links to the CI jobs**. For job-log URLs on a PR that is still queued, use the GitHub-side surfaces above (the check-run summary and the status comment); once the PR has left the queue, `queue show` itself prints them. `--json` is a raw passthrough of the API payload, so it carries one more field the human render drops: `queue_rule` (the resolved queue rule config, not just its name).
+`-v` lists check **names and states only — no links to the CI jobs**, and the human render leaves out why a PR no batch holds yet waits. `--json` is a raw passthrough of the API payload and carries both: `mergeability_check.checks[].details_url` and `waiting_reason` (see [Reading a PR's status](#1-the-pr-mergify-queue-show-pr---json)), plus `queue_rule`, the resolved queue rule config. Once the PR has left the queue, the human render prints the failing checks' URLs too.
 
 ## Queue States
 
@@ -386,7 +450,8 @@ Use `mergify queue show <PR_NUMBER>` to check why a PR is stuck or how it's prog
 | `waiting_for_batch` | Waiting to be picked up into a batch |
 | `waiting_for_requeue` | A batch ahead failed; this batch will be re-embarked |
 | `waiting_schedule` | Outside the configured merge schedule |
-| `frozen` | Queue is paused |
+| `waiting_for_checks_slot` | Ready to be tested, but every parallel checks slot is taken |
+| `frozen` | CI passed, but a scheduled freeze holds the merge: `freezes` names it. A paused queue is not a state of its batches: read `pause` in `mergify queue status --json` |
 
 ## Pausing and Unpausing
 
@@ -406,14 +471,14 @@ mergify queue unpause
 
 **PR not entering the queue:**
 - Make sure the PR was queued: run `mergify queue add <PR>` (or post `@mergifyio queue` and confirm Mergify reacted with 👍 on the comment)
-- Check that the PR's merge conditions are met: `mergify queue show <PR_NUMBER> -v`
-- Look at the conditions section for unmet requirements
 - Do not assume the queue command never landed: `queue show` tells a PR that was queued and dequeued apart from one that never entered
+- A request waits until the PR meets its queue rule's queue conditions, which the CLI does not list yet: read them on the GitHub side, see [A queue request not in the queue yet](#a-queue-request-not-in-the-queue-yet)
+- Once it is in the queue, `mergify queue show <PR_NUMBER> -v` shows its merge conditions, met and unmet
 
 **PR stuck in queue:**
-- Check CI state: `mergify queue show <PR_NUMBER>`
-- If checks are failing, `-v` names them; for the job logs, follow the links in the `Mergify Merge Queue` check-run summary or the [status comment](#4-the-status-comment)
-- If the queue is paused, check who paused it: `mergify queue status`
+- Check CI state and why no batch holds it yet: `mergify queue show <PR_NUMBER> --json` (`mergeability_check`, `waiting_reason`)
+- If checks are failing, their job logs are in `mergeability_check.checks[].details_url`
+- What its batch is doing, and whether the queue is paused and why: `mergify queue status --json` (see [Its batch and the queue](#2-its-batch-and-the-queue-mergify-queue-status---json))
 
 **PR disappeared from the queue:**
 - `mergify queue show <PR_NUMBER>` — it says whether the PR was dequeued, merged by the queue, or never queued, and prints the dequeue code, the reason, and the failing checks' URLs

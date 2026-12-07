@@ -25,9 +25,9 @@ mergify tests runs --sha "$(git rev-parse HEAD)" --json   # HEAD = the commit yo
 What to read in the JSON:
 
 - `test_results_ingestion`: `not_enabled` means Test Engine is turned off
-  for the repository and Mergify refuses every upload: the user turns it on
-  in the Mergify dashboard. `paused` means Mergify is not
-  ingesting for the organization right now: say so and stop.
+  for the repository and Mergify refuses every upload: turn it on with
+  `mergify products enable test_engine` (SKILL.md, step 8). `paused` means
+  Mergify is not ingesting for the organization right now: say so and stop.
 - `pending_uploads` above 0: uploads still waiting to be ingested. Ask again
   in a minute.
 - `jobs[]`: one entry per job name. A job reports under
@@ -198,8 +198,10 @@ What to do on an error:
   turned off for this repository`, or, from an older Mergify, `CI Insights is
   not enabled on this repository`** (in the `Error:` line or the upload's
   details, or `test_results_ingestion: not_enabled`): Test Engine is off for
-  the repository. The user turns it on in the Mergify dashboard (the refusal
-  links the page), then re-runs the job.
+  the repository. Turn it on with
+  `mergify products enable test_engine --repository <owner>/<repository>`
+  (without a CLI that has `mergify products`, the user turns it on from the
+  dashboard page the refusal links), then re-run the job.
 - **No credential** (`MERGIFY_TOKEN is not set` with no `could not be
   exchanged` after it, or the JUnit upload's `no Mergify credential found`;
   before 2026.10.6 `No token configured` or `WARNING: MERGIFY_TOKEN is not
