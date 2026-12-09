@@ -600,8 +600,9 @@ says what it takes, in its own terms: the budget is a ratio there
 ## OIDC Trust Policies (`mergify oidc`)
 
 A GitHub Actions job gets a Mergify OIDC CI token for its ID token when one
-trust policy of its organization matches it, and a policy matches when each of
-its lines does: repositories, workflows, events and environments. Policies only
+active trust policy of its organization matches it, and a policy matches when
+each of its lines does: repositories, branches, workflows, events and
+environments. Policies only
 allow, with no order and no deny, so a narrow one cannot hold back a broad one.
 The token may do on the job's repository what the policies matching it grant,
 together: CI Reporting unless one grants more (below).
@@ -609,8 +610,8 @@ together: CI Reporting unless one grants more (below).
 Every `mergify oidc` command takes the organization with `--org`, else the
 owner of the current repository, and the credential of one of its admins or CI
 Admins (`mergify auth login`), or an application key with the OIDC trust
-policies permission, and the repositories one to name repositories (a
-key granted every resource at Read & write has both); a CI key gets a `403`. Every command takes `--json`,
+policies permission, and the repositories one to name a reusable workflow's
+repository (a key granted every resource at Read & write has both); a CI key gets a `403`. Every command takes `--json`,
 which prints what Mergify answered; `exchanges list --json` puts the exchanges
 under `exchanges`, beside `since` and `truncated` (true when `--limit` left
 some out).
@@ -629,6 +630,12 @@ mergify oidc trust-policies create --org acme --name "api CI" --repository api
 mergify oidc trust-policies create --org acme --name "private CI" \
   --repository-visibility private --repository-visibility internal
 
+# Every service repository but a legacy one, on main and the release
+# branches.
+mergify oidc trust-policies create --org acme --name "services CI" \
+  --repository 'service-*' --except-repository service-legacy \
+  --branch main --branch 'release/*'
+
 # Deploys only: one workflow, on push, in the production environment.
 mergify oidc trust-policies create --org acme --name "api deploys" \
   --repository api --workflow .github/workflows/deploy.yml \
@@ -639,19 +646,29 @@ mergify oidc trust-policies create --org acme --name "api deploys" \
 mergify oidc trust-policies update 0b6f3c2e-5f1d-4c7a-9e2b-8d4a1f0c3e57 --org acme \
   --repository api --repository web
 
+# Keep a policy listed, allowing no job, until `--enforcement active`.
+mergify oidc trust-policies update 0b6f3c2e-5f1d-4c7a-9e2b-8d4a1f0c3e57 --org acme \
+  --enforcement disabled
+
 mergify oidc trust-policies delete 0b6f3c2e-5f1d-4c7a-9e2b-8d4a1f0c3e57 --org acme
 ```
 
-A line no flag names is the default on `create`: every repository, any
-workflow, the CI events, any environment. `--name` alone therefore trusts every
+A line no flag names is the default on `create`: every repository, every
+branch, any workflow, the CI events, any environment. `--name` alone therefore trusts every
 CI job of the organization: ask the user before writing a policy, it decides
 which jobs get a token.
 
 **Lines:**
-- `--repository NAME` (repeatable) -- only these repositories; `--except-repository NAME` -- every repository but these; `--all-repositories`. `NAME` or `OWNER/NAME`, of the organization's repositories Mergify's GitHub App can access. Or `--repository-visibility VISIBILITY` (repeatable: `public`, `internal`, `private`) -- every repository of these visibilities, which `list` shows as `every internal or private repository`.
+- `--repository REPOSITORY` (repeatable) -- only these repositories; `--except-repository REPOSITORY` (repeatable) -- never these, among those `--repository` names, else among every repository; `--all-repositories` -- every repository. Each is `NAME` or `OWNER/NAME`, of the organization's repositories Mergify's GitHub App can access, or a glob pattern of names (`service-*`). `--repository-visibility VISIBILITY` (repeatable: `public`, `internal`, `private`) keeps only the repositories of these visibilities among those: alone, every repository of these visibilities, which `list` shows as `every internal or private repository`. A named repository stays in the policy through a rename; once deleted, transferred or out of the app's installation, `list` shows it as `#<ID> (gone)`.
+- `--branch BRANCH` (repeatable) -- only jobs of a run for these base branches: the branch a push updates or a run starts on, the base of a pull request, the branch a GitHub merge queue group merges into; `--except-branch BRANCH` (repeatable) -- never these, among those `--branch` names, else among every branch; `--all-branches` -- every branch, and the jobs of a tag, which no other value matches. A name or a glob pattern (`release/*`). A `pull_request` job runs the code of the pull request's head, which anyone who can push a branch writes: a branch line does not narrow who gets the token of a policy allowing `pull_request`.
 - `--workflow PATH` (repeatable) -- the workflow file of the job's own repository its run started from, `.github/workflows/ci.yml`, at any ref; `--reusable-workflow OWNER/REPOSITORY/PATH[@REF]` -- a reusable workflow the job runs, even one of its own repository (`uses: ./.github/workflows/...`), optionally pinned to a full ref (`refs/heads/main`) or a commit sha; `--any-workflow`.
 - `--event EVENT` (repeatable) -- replaces the CI events; `--any-event`. `pull_request_target`, `workflow_run` and `issue_comment` run with the repository's identity for people who cannot push to it: add them only when the user asks.
 - `--environment NAME` (repeatable) -- a job in no environment does not match; `--any-environment`.
+- `--enforcement disabled` keeps the policy listed while it allows no job, which `list` shows as `disabled: it allows no job`; `--enforcement active` applies it again.
+
+On `update`, the repository flags replace the whole repositories line,
+visibilities included, and the branch flags the whole branches line: name every
+value the line keeps.
 
 **More than CI Reporting.** A policy grants CI Reporting, which is all
 `mergify ci` commands and the test framework plugins use. Every other `mergify`
@@ -680,7 +697,9 @@ public one: a repository created later gets tokens without editing the policy,
 once Mergify's GitHub App can access it, and one made public stops getting them
 at once. Pick `--repository` when only
 some repositories' jobs should get a token, which is the narrowest policy, and
-`--except-repository` to leave a few out. Mergify reads the visibility in the
+`--except-repository` to leave a few out. They compose:
+`--repository 'service-*' --repository-visibility private` is every private
+repository whose name starts with `service-`. Mergify reads the visibility in the
 job's ID token (`repository_visibility`): on a GitHub Enterprise Server whose
 tokens do not give it, a policy by visibility matches no job, so name the
 repositories there.
