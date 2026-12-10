@@ -22,7 +22,7 @@ mergify queue add <PR> --json   # {"repository", "number", "result": "queue_requ
 mergify queue remove <PR> --json # {"repository", "number", "result": "dequeued"}
 ```
 
-`queue add` succeeding means the request is **recorded**, not that the PR is already in the queue: it enters once it meets the queue conditions of a queue rule (the rule is chosen as for `@mergifyio queue`; there is no option to pick one). Confirm with `mergify queue show <PR>`.
+`queue add` succeeding means the request is **recorded**, not that the PR is already in the queue: it enters once it meets the queue conditions of a queue rule (the rule is chosen as for `@mergifyio queue`; there is no option to pick one) and nothing else [holds it out](#a-queue-request-not-in-the-queue-yet). Confirm with `mergify queue show <PR>`.
 
 A refusal exits **6** and names its error code on stderr — `cannot queue pull request #N (CODE): …`. Under `--json` it is also a document on stdout with `"result": "refused"`, `http_status`, `error_code`, `detail` and `documentation_url`:
 
@@ -110,7 +110,7 @@ Read it through the CLI, whatever state the PR is in: waiting for its batch, che
 2. `mergify queue status --json`: its batch and the queue, for a PR in the queue.
 3. `mergify events --pr <PR> --since 90d --json`: its history.
 
-The GitHub side (the `Mergify Merge Queue` check run, the status comment) is the [fallback](#when-the-cli-cannot-answer): for when `mergify` is not installed, when it has no credential and your user cannot log in, and for the one state the CLI does not report yet, a queue request [still waiting for its queue conditions](#a-queue-request-not-in-the-queue-yet).
+The GitHub side (the `Mergify Merge Queue` check run, the status comment) is the [fallback](#when-the-cli-cannot-answer): for when `mergify` is not installed, when it has no credential and your user cannot log in, and for the one state the CLI does not report yet, a queue request [not in the queue yet](#a-queue-request-not-in-the-queue-yet).
 
 ### 1. The PR: `mergify queue show <PR> --json`
 
@@ -133,13 +133,13 @@ A PR in the queue answers with its entry:
 | `code` | It waits for |
 |---|---|
 | `waiting_for_batch` | A batch still filling: it starts once full or after the queue rule's `batch_max_wait_time` |
-| `waiting_for_checks_slot` | A free check slot: every parallel slot is taken by the batches ahead |
+| `waiting_for_checks_slot` | A free check slot: every parallel slot is taken by the batches ahead. A PR further down the queue than the ones those slots take next gets this code too, whatever else holds the queue, such as a scope's capacity or a bisection |
 | `waiting_for_scope_capacity` | Room in its `scopes`, which check as many batches as they may |
 | `waiting_for_schedule` | The schedule in its queue rule's merge conditions to open |
 | `waiting_for_bisection` | The batches ahead that failed to be bisected or requeued (`pull_request_numbers`); every scope waits when `blocks_every_scope` is `true` |
 | `conflict_with_pull_requests_ahead` | The PRs ahead it conflicts with to leave their batch. If one merges instead, it is dequeued to be updated |
 | `conflict_with_base_branch` | Nothing it can wait out: it conflicts with the base branch itself. Update it, or it is dequeued |
-| `waiting_for_stack_predecessor` | The PRs it is stacked on, which cannot share its batch, to start their checks (or to merge, in `isolated` mode) |
+| `waiting_for_stack_predecessor` | The PRs it is stacked on, which cannot share its batch, to start their checks |
 | `waiting_for_held_stack_predecessor` | The PRs it is stacked on, held out of every batch themselves: their own `waiting_reason` says why |
 | `waiting_for_base` | A base branch change: it, or a PR it is stacked on, targets another branch than the queue's |
 
@@ -251,7 +251,19 @@ gh pr view 1234 --json headRefOid -q .headRefOid                 # 340361aae580�
 
 ### A queue request not in the queue yet
 
-A queue request made with `mergify queue add`, `@mergifyio queue` or a rule's `queue` action enters the queue only once the PR meets its queue rule's queue conditions. Until then `queue show` reports it as not in the queue: `queue_leave: null`, or the leave of an earlier session. A `command.queue` event newer than that leave (`mergify events --pr <PR> --since 90d --type command.queue --json`) shows a request was made since, but not whether it still waits nor on which conditions. For that, read the check run titled `Waiting for queue conditions` or the status comment's `state: waiting` and its `required_conditions`, on the [GitHub side](#when-the-cli-cannot-answer). A request cancelled before the PR entered leaves no comment payload.
+A queue request made with `mergify queue add`, `@mergifyio queue` or a rule's `queue` action enters the queue once the PR meets its queue rule's queue conditions, unless a hold below keeps it out. Until then `queue show` reports it as not in the queue: `queue_leave: null`, or the leave of an earlier session. A `command.queue` event newer than that leave (`mergify events --pr <PR> --since 90d --type command.queue --json`) shows a request was made since, but not whether it still waits nor on what. For that, read the `Mergify Merge Queue` check run, or the status comment, on the [GitHub side](#when-the-cli-cannot-answer). A request cancelled before the PR entered leaves no comment payload.
+
+The check's title says what the request waits on. The status comment's payload reads `state: waiting`, and carries `queue_request_hold` while a hold keeps the request out, whatever its queue conditions say:
+
+| Check title | `queue_request_hold` | What keeps the request out | What to do |
+|---|---|---|---|
+| `Waiting for queue conditions` | absent | Its queue conditions alone. The check's summary lists them, met or not; the status comment's payload lists none | Meet the unmet ones |
+| `Waiting for the rest of the stack` | `kind: "rest_of_stack"`, `requested_pull_request`, `not_ready_members` | The stack enters the queue together, up to `requested_pull_request`, the highest member somebody queued: this PR itself when it waits on members below it. `not_ready_members` do not meet their queue conditions yet | Each of them has its own check saying what it lacks. When some sit above this PR, the status comment says how to merge it without them |
+| `Waiting for #N to be queued` | `kind: "refused_stack_members"`, `refused_members` | Members below it that nothing will queue: its requester does not meet the `commands_restrictions` there, so the request does not reach them | Have someone the restrictions allow queue each of them (`mergify queue add <member>`), or change `commands_restrictions`. The status comment lists the restrictions left unmet |
+| `Waiting to try again a commit GitHub refuses to merge` | `kind: "merge_refusals"`, `next_try_at` | GitHub refused to merge this commit several times for the same reason, so the queue tries it again at `next_try_at`, an ISO 8601 time, and not before | Queuing the same commit again does not bring the try forward. Fix what GitHub's reason says (the check's summary gives it), or push a new commit and queue the PR again: a new commit does not wait |
+| `Waiting for the updated pull request to be evaluated` | `kind: "updated_head"`, nothing else | Mergify has just updated the PR's branch, and its queue conditions matched on the head the update replaced | Nothing: once Mergify reads the new head, the title becomes one of the others |
+
+One hold shows at a time, the next once it clears. `Waiting for #N to be queued` names at most five members, `refused_members` all of them. A Mergify that predates `queue_request_hold`, on-premise installs among them, writes no such field: there the check's title alone names the hold, and queue conditions that all match do not mean the PR is about to enter.
 
 ## When the CLI cannot answer
 
@@ -295,8 +307,8 @@ Ignore keys you do not know: new ones are added without changing `schema` or `ve
 
 | `state` | Meaning |
 |---|---|
-| `waiting` | A queue request was made, but the PR has not entered the queue yet. `required_conditions` are its queue conditions, met or not |
-| `checking` | In the queue. `step` says what the queue is doing with it: `checks_running`, `preparing`, `waiting_for_batch`, `waiting_for_checks_slot`, `waiting_for_previous_batches`, `waiting_for_schedule`, `conflict_deferred`, `ready_to_merge`, … |
+| `waiting` | A queue request was made, but the PR has not entered the queue yet. `queue_request_hold`, when there, names what holds it out: see [A queue request not in the queue yet](#a-queue-request-not-in-the-queue-yet). `required_conditions` is empty: the check run lists the queue conditions |
+| `checking` | In the queue. `step` says what the queue is doing with it: `checks_running`, `preparing`, `waiting_for_batch`, `waiting_for_checks_slot`, `waiting_for_scope_capacity`, `waiting_for_bisection`, `waiting_for_held_stack_predecessor`, `waiting_for_previous_batches`, `waiting_for_schedule`, `conflict_deferred`, `ready_to_merge`, … |
 | `paused` | In the queue, and the queue is paused: `pause.reason`, `pause.since` |
 | `frozen` | In the queue, its batch held by a freeze: `freeze.name`, when a single freeze holds it |
 | `bisecting` | Its batch failed and is being split to find the PR that broke it: round `bisection.round` of `bisection.max_rounds` |
@@ -307,7 +319,7 @@ A `state` missing from this table is newer than this skill: use `mergify queue s
 
 `dequeue_reason`, on a `dequeued` payload whose reason has a named code: `code` (the `dequeue_code` of the [reason table](#dequeue-reasons-and-what-to-do-next)), `label` (the code in words), `message` (the reason in one sentence), `checks` (the failing checks' names, at most 10) and `checks_count` (how many failed in all), `by` (who removed it, for a removal by hand, when known), `conditions` (the merge conditions when it left, for a PR dequeued because they stopped matching; each node has `description`, `match` and `subconditions`).
 
-The other shared fields: `queue_rule_name`, `queued_at`, `estimated_time_of_merge` (while queued, to the minute), `speculative_check_pr` (the draft PR running its checks, when there is one), `required_conditions` (the merge conditions while its checks run, same nodes as above), `blocked_by` (the PRs it waits on), `checks` (`attempt`, `max_attempts`, `timeout_at`) and `batch` (`size`, `target`, `max`, `proceeds_at`) while it waits for a batch to fill.
+The other shared fields: `queue_rule_name`, `queued_at`, `estimated_time_of_merge` (while queued, to the minute), `speculative_check_pr` (the draft PR running its checks, when there is one), `required_conditions` (the merge conditions while its checks run, same nodes as above), `blocked_by` (the PRs it waits on: for `waiting_for_bisection`, the PRs of the failed batches; for `waiting_for_held_stack_predecessor`, the held PRs it is stacked on), `queue_request_hold` (on a `waiting` payload, what holds the request out), `checks` (`attempt`, `max_attempts`, `timeout_at`) and `batch` (`size`, `target`, `max`, `proceeds_at`) while it waits for a batch to fill.
 
 Only the `mergify.report/2` block has these:
 
@@ -340,6 +352,7 @@ gh api "repos/$REPO/commits/$SHA/check-runs" \
 | `Dequeued from merge queue` (conclusion `neutral`) | Dequeued, but the reason did not resolve to a named code |
 | `Merged via merge queue` (conclusion `success`) | Merged by the queue |
 | `Waiting for queue conditions` | Not in the queue: it does not meet its queue conditions yet, whether or not someone queued it. The summary lists them |
+| `Waiting for the rest of the stack`, `Waiting for #N to be queued`, `Waiting to try again a commit GitHub refuses to merge`, `Waiting for the updated pull request to be evaluated` | Not in the queue: a queue request held out by what the title names. See [A queue request not in the queue yet](#a-queue-request-not-in-the-queue-yet) |
 | `Checks …`, `In merge queue` | In the queue |
 
 Caveat: the check run lives on the **head SHA it was written against**. If the dequeue was caused by a push (`PULL_REQUEST_UPDATED`, `DRAFT_PULL_REQUEST_CHANGED`), the current head has a *fresh* check run and the dequeue report sits on the previous SHA: read the status comment instead. `gh pr view --json statusCheckRollup` returns a null `title`: go through `gh api .../check-runs` as above.
@@ -417,7 +430,7 @@ Use `mergify queue status` to see the current state of the merge queue:
 
 - **Batches**: groups of PRs being tested together, shown with their CI status and ETA
 - **Forming**: batches still collecting PRs (`○`), shown with their queue rule, scopes (or `all scopes` for a barrier), how many PRs they hold out of the rule's batch size, and when they start at the latest. A forming batch holds no place in the merge order yet: it has no id, runs no CI, and is not part of the batch tree. A PR in it shows `Waiting for mergeability check...` in `queue show`
-- **Waiting PRs**: PRs queued but not yet in a batch, shown with priority and queue time. PRs in a forming batch are listed under Forming instead; `--json` still lists them in `waiting_pull_requests` too
+- **Waiting PRs**: PRs queued but not yet in a batch, shown with priority, queue time, ETA and, last, why each waits, worded from its `waiting_reason`: `waiting for a checks slot`, `waiting for #12 to enter a batch (it is stacked on it)`. The line ends without it when the API states no reason, or a code newer than the CLI (`--json` has the code). PRs in a forming batch are listed under Forming instead; `--json` still lists them in `waiting_pull_requests` too
 - **Pause state**: whether the queue is paused and why
 
 Use `--json` when you need to parse the output programmatically.
@@ -429,11 +442,12 @@ Use `mergify queue show <PR_NUMBER>` to check why a PR is stuck or how it's prog
 - **Position**: where the PR sits in the queue
 - **Priority**: which priority rule matched
 - **CI timeout**: when the queue will give up on the PR's checks (`-` when no timeout is configured) — watch this to catch a `CHECKS_TIMEOUT` before it fires
+- **Waiting**: why no batch holds it yet, in the same words as its line in `queue status`; `-` in a batch, or when the API states no reason or a code newer than the CLI. A wait for a base branch and a conflict with the queue's branch also say what to do, since nothing in the queue lifts them
 - **CI state**: whether checks are passing, pending, or failing
 - **Conditions**: which conditions are met and which are blocking
 - Use `-v` (verbose) for the full checks table and conditions tree
 
-`-v` lists check **names and states only — no links to the CI jobs**, and the human render leaves out why a PR no batch holds yet waits. `--json` is a raw passthrough of the API payload and carries both: `mergeability_check.checks[].details_url` and `waiting_reason` (see [Reading a PR's status](#1-the-pr-mergify-queue-show-pr---json)), plus `queue_rule`, the resolved queue rule config. Once the PR has left the queue, the human render prints the failing checks' URLs too.
+`-v` lists check **names and states only — no links to the CI jobs**. `--json` is a raw passthrough of the API payload and carries them: `mergeability_check.checks[].details_url`, and `waiting_reason` as codes (see [Reading a PR's status](#1-the-pr-mergify-queue-show-pr---json)), plus `queue_rule`, the resolved queue rule config. Once the PR has left the queue, the human render prints the failing checks' URLs too.
 
 ## Queue States
 
@@ -442,14 +456,14 @@ Use `mergify queue show <PR_NUMBER>` to check why a PR is stuck or how it's prog
 | `running` | Batch is actively running CI |
 | `preparing` | Batch is being set up |
 | `bisecting` | Batch failed, bisecting to find the culprit |
-| `failed` | CI failed for this batch |
+| `failed` | Mergify could not prepare the batch for testing, or its checks failed: the batch leaves the queue and its PRs have to be fixed |
 | `waiting_for_later_batch` | CI failed for this batch, and Mergify waits for the nearly done batch tested on top of it: that batch's success merges both, its failure has this one handled as any failed batch |
 | `merged` | PRs in this batch have been merged |
-| `waiting_for_merge` | CI passed, waiting for GitHub to merge |
-| `waiting_for_previous_batches` | Blocked on earlier batches completing |
-| `waiting_for_batch` | Waiting to be picked up into a batch |
-| `waiting_for_requeue` | A batch ahead failed; this batch will be re-embarked |
-| `waiting_schedule` | Outside the configured merge schedule |
+| `waiting_for_merge` | CI passed: the batch merges once the batches ahead of it have merged |
+| `waiting_for_previous_batches` | Held while Mergify identifies the cause of a failure, which may lie in the batches ahead. Either the batch has not started its checks yet, or they failed (`failure`): if a batch ahead then fails, this one is tested again without that batch; if they pass, the failure is its own |
+| `waiting_for_batch` | Deprecated: no batch in `batches` carries it. A batch still filling is listed in `forming_batches`, and a PR waiting in one has `waiting_for_batch` as its `waiting_reason` |
+| `waiting_for_requeue` | A batch ahead failed: this batch is requeued and tested again against the updated queue |
+| `waiting_schedule` | The batch's merge conditions are met except a schedule condition: it continues once the schedule allows it |
 | `waiting_for_checks_slot` | Ready to be tested, but every parallel checks slot is taken |
 | `frozen` | CI passed, but a scheduled freeze holds the merge: `freezes` names it. A paused queue is not a state of its batches: read `pause` in `mergify queue status --json` |
 
@@ -472,7 +486,7 @@ mergify queue unpause
 **PR not entering the queue:**
 - Make sure the PR was queued: run `mergify queue add <PR>` (or post `@mergifyio queue` and confirm Mergify reacted with 👍 on the comment)
 - Do not assume the queue command never landed: `queue show` tells a PR that was queued and dequeued apart from one that never entered
-- A request waits until the PR meets its queue rule's queue conditions, which the CLI does not list yet: read them on the GitHub side, see [A queue request not in the queue yet](#a-queue-request-not-in-the-queue-yet)
+- A request waits until the PR meets its queue rule's queue conditions, and while a hold keeps it out: the rest of its stack, members below it that nothing will queue, a commit GitHub refuses to merge, or Mergify's update of its branch. The CLI reports neither yet: read the check's title, or the status comment's payload, on the GitHub side, see [A queue request not in the queue yet](#a-queue-request-not-in-the-queue-yet)
 - Once it is in the queue, `mergify queue show <PR_NUMBER> -v` shows its merge conditions, met and unmet
 
 **PR stuck in queue:**
