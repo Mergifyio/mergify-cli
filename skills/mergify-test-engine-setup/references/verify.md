@@ -210,7 +210,7 @@ What to do on an error:
   in a container that was not passed `ACTIONS_ID_TOKEN_REQUEST_URL` and
   `ACTIONS_ID_TOKEN_REQUEST_TOKEN`, its plugin is older than 2026.11.2, or the
   run is for a fork's pull request. A job that has its ID token says the same
-  when Mergify does not offer its organization the exchange: use a key.
+  on an on-premise Mergify that predates the exchange: use a key.
   With a key, the secret is not stored yet, or not passed to that step: check
   the step's `env`; if it is there, the user stores `MERGIFY_TOKEN` and
   re-runs the job.
