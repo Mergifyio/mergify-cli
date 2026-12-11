@@ -167,13 +167,20 @@ main() {
         *)         ext="tar.gz"; bin="mergify"     ;;
     esac
 
-    # Need the matching extractor available. `tar` is everywhere we
-    # ship a tarball; `unzip` is the portable choice on the POSIX
-    # shells that run on Windows (git-bash, MSYS2, Cygwin).
     case "${ext}" in
-        zip) command -v unzip > /dev/null 2>&1 \
-                || die "unzip is required to install the Windows binary" ;;
-        *)   command -v tar   > /dev/null 2>&1 || die "tar is required" ;;
+        zip)
+            if command -v unzip > /dev/null 2>&1; then
+                extractor=unzip
+            else
+                # The GNU tar first on git-bash's PATH reads no .zip; Windows' own does.
+                windows_tar="$(cygpath -S 2> /dev/null)/tar.exe" || windows_tar=""
+                [ -x "${windows_tar}" ] \
+                    || die "unzip or Windows' tar.exe is required to install the Windows binary"
+                extractor=windows-tar
+            fi ;;
+        *)
+            command -v tar > /dev/null 2>&1 || die "tar is required"
+            extractor=tar ;;
     esac
 
     asset="mergify-${VERSION}-${target}.${ext}"
@@ -210,12 +217,13 @@ main() {
         || die "malformed checksum entry for ${asset} in SHA256SUMS"
     sha256_check scoped.sums > /dev/null \
         || die "checksum verification failed for ${asset}"
+    # By relative name: Windows' tar.exe reads no Cygwin path.
+    case "${extractor}" in
+        unzip)       unzip -oq "${asset}" ;;
+        windows-tar) "${windows_tar}" -xf "${asset}" ;;
+        tar)         tar -xzf "${asset}" ;;
+    esac || die "could not unpack ${asset}"
     cd - > /dev/null
-
-    case "${ext}" in
-        zip) unzip -oq "${tmp}/${asset}" -d "${tmp}" ;;
-        *)   tar -xzf "${tmp}/${asset}" -C "${tmp}"  ;;
-    esac
 
     mkdir -p "${INSTALL_DIR}"
     # `install -m 0755` is in coreutils on Linux and BSD install on
