@@ -28,25 +28,6 @@ queue_rules:
         - approved-by
     merge_method: squash
 
-pull_request_rules:
-  - name: request review
-    conditions:
-      - -author=dependabot[bot]
-      - -author=renovate[bot]
-      - -author=mergify-ci-bot
-      - -merged
-      - -closed
-      - and: *CheckRuns
-      - "#changes-requested-reviews-by=0"
-      - review-requested!=@devs
-      - not:
-          or: *DefaultReviewCond
-    actions:
-      request_reviews:
-        teams:
-          - devs
-
-
 merge_protections:
   - name: 🤖 Continuous Integration
     if: []
