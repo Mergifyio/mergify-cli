@@ -216,7 +216,7 @@ With a source that declares `manual` beside `files`, the command detects the `fi
 
 Sends scopes tied to a pull request to the Mergify API. The merge queue takes them from a scopes source that declares `manual`: alone, they are the pull request's only scopes; beside `files`, they are added to those the file patterns match.
 
-The report is addressed by the pull request's **head SHA**, so it says which revision it was computed for and a result computed for an older head cannot be taken for the current one. The head is detected from the CI environment (GitHub Actions event payload, `BUILDKITE_COMMIT`, `CIRCLE_SHA1`, or a Jenkins pull request build's checkout); pass `--head-sha` to name it explicitly wherever it is not detected: a GitHub Actions event with no `pull_request` payload (`push`, `workflow_run`, ...), any other CI. A Jenkins multibranch pull request build needs no flag: the number comes from `CHANGE_ID`, and the head is the commit checked out (`GIT_COMMIT`, else `HEAD`) or, when the GitHub Branch Source plugin merges the pull request into its target branch, the first parent of the merge Jenkins made. No head is detected where git cannot read the checkout, such as a container without its `.git`, nor on an agent that merges with JGit, whose merge Jenkins does not make under its own name: pass `--head-sha` with the pull request's head there, or switch the source's strategy to "The current pull request revision". When no head SHA can be resolved, the command fails: it no longer reports against the pull request number alone. A Mergify deployment that predates the commit endpoint (on-premise before 8.18.0) answers it with a 404, and the command then reports against the pull request number.
+The report is addressed by the pull request's **head SHA**, so it says which revision it was computed for and a result computed for an older head cannot be taken for the current one. The head is detected from the CI environment (GitHub Actions event payload, `BUILDKITE_COMMIT`, `CIRCLE_SHA1`, or a Jenkins pull request build's checkout); pass `--head-sha` to name it explicitly wherever it is not detected: a GitHub Actions event with no `pull_request` payload (`push`, `workflow_run`, ...), any other CI. A Jenkins multibranch pull request build needs no flag: the number comes from `CHANGE_ID`, and the head is the commit checked out (`GIT_COMMIT`, else `HEAD`) or, when the GitHub Branch Source plugin merges the pull request into its target branch, the first parent of the merge Jenkins made. No head is detected where git cannot read the checkout, such as a container without its `.git`, nor on an agent that merges with JGit, whose merge Jenkins does not make under its own name: pass `--head-sha` with the pull request's head there, or switch the source's strategy to "The current pull request revision". When no head SHA can be resolved, the command fails: it no longer reports against the pull request number alone.
 
 Needs a CI key, or on GitHub Actions the job's ID token; a key without CI
 Reporting or a user credential gets a `403`. See [Authentication](#authentication).
@@ -417,6 +417,14 @@ blocking in the others, so real failures there still show. A test can hold one
 quarantine per scope; then `remove` and `get` by name refuse to pick one and
 list the ids: pass the id of the one to target.
 
+A test also goes by the names it went by before Mergify named it, such as the
+one its framework gives it (`tests/test_a.py::test_x[1-2]` for
+`tests/test_a.py > test_x[1, 2]`). Quarantining by such a name quarantines every
+test going by it, which is several for a test split into one per project: the
+output names each test quarantined, under the name Mergify holds it under, with
+its id. A name too many tests go by is refused: quarantine each test by the name
+Mergify lists it under.
+
 **Key options:**
 - `--repository` / `-r` -- Repository full name (`owner/repo`); auto-detected from the CI environment or the local git remote when omitted.
 - `--reason` -- Reason recorded for the quarantine; required.
@@ -427,18 +435,21 @@ list the ids: pass the id of the one to target.
 - `--unquarantine-when-healthy` -- Mergify removes the quarantine once the test is healthy again, when it no longer detects it as flaky or broken. Off by default: the quarantine stays until it is removed. It cannot be changed on an existing quarantine: remove it and add it again.
 - `--token` / `-t` (env: `MERGIFY_TOKEN`) -- Mergify credential. Falls back to the credential `mergify auth login` stored. The CLI no longer falls back to `GITHUB_TOKEN` or `gh auth token`.
 - `--api-url` / `-u` (env: `MERGIFY_API_URL`) -- API base URL.
-- `--json` -- Emit `{"id", "test_name", "reason", "branch_name", "issue_url", "pipeline_name", "job_name", "unquarantine_when_healthy"}` to stdout.
+- `--json` -- Emit `{"id", "test_name", "reason", "branch_name", "issue_url", "pipeline_name", "job_name", "unquarantine_when_healthy", "quarantined_tests"}`
+  to stdout: `test_name` is the name passed, and `quarantined_tests` lists each quarantine created
+  (`{"id", "test_name"}`, under the name it is held under), the first being `id`.
 
 **Exit codes:**
 - `0` -- Test quarantined.
-- `6` -- Mergify API error (e.g. the test is already quarantined).
+- `6` -- Mergify API error (e.g. the test is already quarantined, or too many tests go by the name).
 
 ## Tests Quarantines Remove (`tests quarantines remove`)
 
 Removes a test from the quarantine. Accepts either the fully qualified test
-name (resolved to its quarantine id via the list endpoint) or the quarantine
-id directly (as printed by `tests quarantines add`). A UUID-shaped argument
-is treated as the id and deleted without a lookup.
+name (resolved to its quarantine id via the list endpoint), which may be one
+its test went by before, or the quarantine id directly (as printed by
+`tests quarantines add`). A UUID-shaped argument is treated as the id and
+deleted without a lookup.
 
 Needs an application key with Quarantines at Read & write or a user credential (`mergify auth login`): a CI key gets a `403`. See
 [Authentication](#authentication).
@@ -455,8 +466,8 @@ mergify tests quarantines remove -r owner/repo 12345678-1234-5678-1234-567812345
 - `--repository` / `-r` -- Repository full name (`owner/repo`); auto-detected from the CI environment or the local git remote when omitted.
 - `--token` / `-t` (env: `MERGIFY_TOKEN`) -- Mergify credential. Falls back to the credential `mergify auth login` stored. The CLI no longer falls back to `GITHUB_TOKEN` or `gh auth token`.
 - `--api-url` / `-u` (env: `MERGIFY_API_URL`) -- API base URL.
-- `--json` -- Emit `{"id", "test_name"}` to stdout (`test_name` is null when
-  addressed by id).
+- `--json` -- Emit `{"id", "test_name"}` to stdout (`test_name` is the name the
+  quarantine is held under, null when addressed by id).
 
 **Exit codes:**
 - `0` -- Test unquarantined.
@@ -465,9 +476,10 @@ mergify tests quarantines remove -r owner/repo 12345678-1234-5678-1234-567812345
 
 ## Tests Quarantines Get (`tests quarantines get`)
 
-Prints a single quarantine, addressed by the fully qualified test name or the
-quarantine id (a UUID-shaped argument is matched against the id). The output
-mirrors one record of `tests quarantines list`.
+Prints a single quarantine, addressed by the fully qualified test name, which
+may be one its test went by before, or the quarantine id (a UUID-shaped
+argument is matched against the id). The output mirrors one record of
+`tests quarantines list`, under the name the quarantine is held under.
 
 ```bash
 # By test name.
@@ -494,7 +506,8 @@ mergify tests quarantines get -r owner/repo --json \
 ## Tests Quarantines List (`tests quarantines list`)
 
 Lists every test currently in the repository's Test Engine quarantine. Takes no
-test argument -- it prints the whole quarantine. Human output is one indented
+test argument -- it prints the whole quarantine, each quarantine once, under the
+name it is held under. Human output is one indented
 block per record -- the test name on its own line (never wrapped mid-name),
 then its id (the value `remove` accepts), branch, pipeline, job, source,
 recovered, unquarantine, issue (only when one is linked), and reason. `--json` emits the
