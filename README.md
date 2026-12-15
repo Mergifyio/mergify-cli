@@ -42,15 +42,36 @@ for tap-trust and short-name details.
 ### Install script (recommended for Linux; also macOS)
 
 ```shell
-curl -fsSL https://raw.githubusercontent.com/Mergifyio/mergify-cli/main/install.sh | sh
+curl -fsSL https://github.com/Mergifyio/mergify-cli/releases/latest/download/install.sh | sh
 ```
 
 Installs to `~/.local/bin/mergify`. Override with `MERGIFY_INSTALL_DIR=/usr/local/bin`
 or pin a version with `MERGIFY_VERSION=<version>`. Upgrade with `mergify self-update`.
 
+The script and `mergify self-update` install only a binary the release signed,
+and the script needs `openssl` to check that signature. Without it, the script
+stops and says so, unless `MERGIFY_INSTALL_UNVERIFIED=1` tells it to check the
+binary against `SHA256SUMS` alone, which anyone who can replace the binary can
+replace too.
+
+The script is a file of each release, listed in its signed `SHA256SUMS`. To
+check it before it runs, download it rather than piping it to `sh`:
+
+```shell
+curl -fsSLO https://github.com/Mergifyio/mergify-cli/releases/latest/download/install.sh
+gh release verify-asset --repo Mergifyio/mergify-cli install.sh
+sh install.sh
+```
+
+`gh release verify-asset` checks it is the file the release was published
+with, against GitHub's attestation of the release, not who published that
+release. Only the signature proves Mergify's release built it: check the
+script against the signed `SHA256SUMS` as for an archive, under *Manual
+download* below, with `grep ' install.sh$' SHA256SUMS | sha256sum -c`.
+
 ### Manual download (Windows, or to bypass the script)
 
-Grab the matching archive from the
+Grab the matching archive, `SHA256SUMS` and `SHA256SUMS.sig` from the
 [latest release](https://github.com/Mergifyio/mergify-cli/releases/latest):
 
 - **Windows** — download `mergify-<version>-x86_64-pc-windows-msvc.zip`,
@@ -59,7 +80,28 @@ Grab the matching archive from the
   `mergify-2026.10.1-aarch64-apple-darwin.tar.gz`), extract with `tar -xzf`,
   and put the resulting `mergify` binary anywhere on your `PATH`.
 
-Verify against `SHA256SUMS` from the same release if you care.
+Each release signs its `SHA256SUMS` with this key. Save it as `mergify-release.pem`:
+
+```text
+-----BEGIN PUBLIC KEY-----
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE+ow/7/yx0tdgr0qEirn33PX5DNJW
+JVpeaDmZuFPEdtgYpnkmBqJ1Ylg69LzK088Sk85jQSwBa/h4DUvLkKahPA==
+-----END PUBLIC KEY-----
+```
+
+Then check the signature, and the archive against `SHA256SUMS`, where you
+downloaded the three files. `openssl` ships with macOS, most Linux
+distributions and Git for Windows' Git Bash; on macOS, use `shasum -a 256 -c`
+for `sha256sum -c`:
+
+```shell
+openssl dgst -sha256 -verify mergify-release.pem -signature SHA256SUMS.sig SHA256SUMS
+grep ' mergify-<version>-<target>.tar.gz$' SHA256SUMS | sha256sum -c
+```
+
+The first prints `Verified OK`, the second the archive's name and `OK`. Install
+nothing when either fails. A release published before the CLI's releases were
+signed has no `SHA256SUMS.sig`: only its checksum can be checked.
 
 ## Authentication
 
@@ -252,6 +294,7 @@ These are accepted on every command:
 | `NO_COLOR` | Disable colored output. Must be set to a non-empty value; exported-but-empty counts as unset. |
 | `FORCE_COLOR`, `CLICOLOR_FORCE` | Force colored output when it would otherwise be off. Same non-empty rule, and `NO_COLOR` wins over both. All three apply to `--color auto` only. |
 | `MERGIFY_INSTALL_DIR`, `MERGIFY_VERSION` | Install-script target directory / pinned version. |
+| `MERGIFY_INSTALL_UNVERIFIED` | Set to `1` to let the install script install without `openssl`: it then checks the binary against whatever `SHA256SUMS` the release serves, and only a missing `SHA256SUMS.sig` still stops it. |
 
 ## Exit codes
 

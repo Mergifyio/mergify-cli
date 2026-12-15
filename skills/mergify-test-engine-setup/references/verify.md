@@ -159,9 +159,10 @@ gh api --allow-escape-sequences repos/<owner>/<repository>/actions/jobs/<job id>
   it is installed and authenticated; otherwise give the user the traces below
   to look for.
 
-Every plugin ends its run with a `Mergify Test Engine` section (RSpec:
-`Mergify Test Engine:`, Minitest: `# Mergify Test Engine:`; earlier releases,
-from 2026.10.6, say `Mergify CI` there) holding the same lines:
+Every plugin, and `mergify ci test`, ends its run with a `Mergify Test Engine`
+section (RSpec: `Mergify Test Engine:`, Minitest: `# Mergify Test Engine:`;
+earlier releases, from 2026.10.6, say `Mergify CI` there) holding the same
+lines:
 
 | Line | Meaning |
 |---|---|

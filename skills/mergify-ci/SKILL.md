@@ -39,7 +39,8 @@ mergify oidc exchanges show ID            # Show the exchange a refused job's lo
 A Mergify application key, minted in the dashboard, holds the
 [permissions](https://docs.mergify.com/api/application-keys/) it was granted,
 resource by resource, each at the level it was granted. A CI key holds CI
-Reporting and nothing else; a key granted every resource does not hold it.
+Reporting and nothing else; a key granted every resource of December 2026 does
+not hold it.
 
 | Key | Reaches |
 | --- | --- |
@@ -624,7 +625,7 @@ Every `mergify oidc` command takes the organization with `--org`, else the
 owner of the current repository, and the credential of one of its admins or CI
 Admins (`mergify auth login`), or an application key with the OIDC trust
 policies permission, and the repositories one to name a reusable workflow's
-repository (a key granted every resource at Read & write has both); a CI key gets a `403`. Every command takes `--json`,
+repository; a CI key gets a `403`. Every command takes `--json`,
 which prints what Mergify answered; `exchanges list --json` puts the exchanges
 under `exchanges`, beside `since` and `truncated` (true when `--limit` left
 some out).
@@ -693,10 +694,13 @@ reaches the job's own repository only, so `mergify oidc` still needs a key. So
 grant more only when the user asks for it, for a step that runs such a command
 or calls Mergify's API with the job's OIDC CI token itself.
 `--permission RESOURCE=LEVEL` (repeatable) adds an application key permission on
-the job's own repository: `merge_queue_pause=write`, `quarantines=read`, or
-`*=read` for every resource but CI Reporting. `--no-ci-reporting` leaves CI
-Reporting out. On `update`, they replace what the policy grants;
-`--permission ci_reporting=write` alone brings it back to CI Reporting. Only an
+the job's own repository: `merge_queue_pause=write`, `quarantines=read`.
+`--no-ci-reporting` leaves CI Reporting out. On `update`, they replace what the
+policy grants; `--permission ci_reporting=write` alone brings it back to CI
+Reporting. Never grant `*`: it is every resource of December 2026, none added
+since, and a policy no longer gains it. An `update` whose `--permission`s replace
+the grants of a policy holding `*` keeps it only when `--permission '*=LEVEL'`
+names it again, at its level or lower; once dropped, it does not come back. Only an
 organization admin signed in as themselves writes, changes or deletes a policy
 granting more: a CI Admin or an application key gets a `403` saying so. Anyone
 who can push a branch to a repository the policy matches can edit a workflow to

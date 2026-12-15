@@ -38,11 +38,13 @@ Or keep the configuration and pass
 `JEST_JUNIT_OUTPUT_NAME`. `jest-junit` 17 needs Node.js 20+; use 16 on older
 Node.js. (`--outputFile` does not apply to `jest-junit`.)
 
-## Go
+## Go, on a JUnit upload
 
-`go test` has no JUnit output: convert its JSON output with `go-junit-report`
-v2 (module `github.com/jstemmer/go-junit-report/v2`; the path without `/v2` is
-v1, which has no `-parser` flag):
+`mergify ci test` drives `go test` (`mergify-ci-test.md`). For a job the user
+keeps on a JUnit upload: `go test` has no JUnit output, so convert its JSON
+output with `go-junit-report` v2 (module
+`github.com/jstemmer/go-junit-report/v2`; the path without `/v2` is v1, which
+has no `-parser` flag):
 
 ```bash
 set -o pipefail
@@ -89,10 +91,12 @@ Upload with a glob (`results/junit-*.xml`).
 Use the framework's own JUnit option:
 
 - Cucumber: `--format junit --out <dir>`.
-- PHPUnit and Pest: `--log-junit junit.xml`, or `<junit outputFile="junit.xml"/>`
-  in the configuration's `<logging>`.
+- PHPUnit 10 and older, and Pest: `--log-junit junit.xml`, or
+  `<junit outputFile="junit.xml"/>` in the configuration's `<logging>`.
+  PHPUnit 11 and later: `mergify-ci-test.md`.
 - NUnit and MSTest: the JUnit test logger,
   `dotnet test --logger "junit;LogFilePath=junit.xml"`.
 - TestNG: its built-in `JUnitReportReporter` listener.
-- Rust: `cargo-nextest`, which writes JUnit XML with a `[profile.<name>.junit]`
-  section in `.config/nextest.toml`.
+- Rust with `cargo-nextest`, which writes JUnit XML with a
+  `[profile.<name>.junit]` section in `.config/nextest.toml`. `cargo test`:
+  `mergify-ci-test.md`.

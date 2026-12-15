@@ -44,7 +44,7 @@ Install the Mergify CLI in the job with its install script (it installs
 `mergify` to `~/.local/bin`: put that on `PATH`):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Mergifyio/mergify-cli/main/install.sh | sh
+curl -fsSL --retry 8 --retry-max-time 300 --connect-timeout 10 https://github.com/Mergifyio/mergify-cli/releases/latest/download/install.sh | sh
 ```
 
 Upload in the **same `run` step** as the tests: CircleCI runs steps with
