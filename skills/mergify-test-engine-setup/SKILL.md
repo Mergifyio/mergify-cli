@@ -1,6 +1,6 @@
 ---
 name: mergify-test-engine-setup
-description: Set up Mergify Test Engine in a repository so every CI job that runs tests sends its results to Mergify — detect the test frameworks, CI provider and test jobs, install the Mergify test plugin (pytest, RSpec, Minitest, Vitest, Playwright, Jest, Mocha) or wire a JUnit report upload for any other framework, let the jobs reach Mergify (GitHub Actions jobs with their ID token through an OIDC trust policy written with `mergify oidc`, else MERGIFY_TOKEN from the CI secret store), and open the pull request. Use when asked to set up Test Engine, test result reporting (which older docs called CI Insights), flaky test detection, quarantine or test retry in a repository. Works without the mergify CLI installed locally, which then can neither write a trust policy, turn Test Engine on, nor check the results.
+description: Set up Mergify Test Engine in a repository so every CI job that runs tests sends its results to Mergify — detect the test frameworks, CI provider and test jobs, install the Mergify test plugin (pytest, RSpec, Minitest, Vitest, Playwright, Jest, Mocha), run cargo test, go test or PHPUnit through `mergify ci test` (Preview), or wire a JUnit report upload for any other framework, let the jobs reach Mergify (GitHub Actions jobs with their ID token through an OIDC trust policy written with `mergify oidc`, else MERGIFY_TOKEN from the CI secret store), and open the pull request. Use when asked to set up Test Engine, test result reporting (which older docs called CI Insights), flaky test detection, quarantine or test retry in a repository. Works without the mergify CLI installed locally, which then can neither write a trust policy, turn Test Engine on, nor check the results.
 ---
 
 # Set Up Mergify Test Engine
@@ -52,7 +52,8 @@ From the files, never from assumptions:
 | Jest 29+ | `@mergifyio/jest` (`withMergify`) | `references/jest.md` |
 | Mocha 8.2+ | `@mergifyio/mocha` (`require`) | `references/mocha.md` |
 | Minitest 5.19+ | `minitest-mergify` gem | `references/minitest.md` |
-| Anything else that writes JUnit XML (Go, JUnit/Java, Cypress, Cucumber, PHPUnit, NUnit, …) | JUnit report + upload | `references/junit.md` |
+| cargo test, go test, PHPUnit 11+ | `mergify ci test` (Preview) | `references/mergify-ci-test.md` |
+| Anything else that writes JUnit XML (JUnit/Java, Cypress, Cucumber, PHPUnit 10 and older, Pest, NUnit, cargo-nextest, …) | JUnit report + upload | `references/junit.md` |
 
 Then load the CI reference: `references/github-actions.md`,
 `references/circleci.md`, `references/jenkins.md` or
@@ -65,6 +66,8 @@ job (CPython 3.10+ for the latest `pytest-mergify`, Ruby 3.1+ for the gems,
 Node.js, **ask the user** before changing it, and set up everything else first.
 
 ## 4. Add the dependency
+
+None for `mergify ci test`: its reference installs the CLI in the job.
 
 - Add it with the package manager's own command (`uv add`, `poetry add`,
   `pnpm add -D`, …; for a gem, see its reference), which writes the
@@ -103,11 +106,12 @@ everywhere:
   step 8 picks a key, with `MERGIFY_TOKEN`.
 - **`MERGIFY_TOKEN` comes from the CI's secret store**, never from a file.
   Never ask for its value, never write a token anywhere.
-- **The plugins report only when `CI` is `true`** (or their enable variable is
-  set). GitHub Actions, CircleCI and Buildkite set `CI`; Jenkins does not. When
-  tests behave differently under `CI` (grep the tests for it), set
-  `MERGIFY_CI_ENABLE=true` instead (the old per-plugin names, such as
-  `PYTEST_MERGIFY_ENABLE`, still work and print a deprecation line).
+- **The plugins and `mergify ci test` report only when `CI` is `true`** (or
+  their enable variable is set). GitHub Actions, CircleCI and Buildkite set
+  `CI`; Jenkins does not. When tests behave differently under `CI` (grep the
+  tests for it), set `MERGIFY_CI_ENABLE=true` instead (the old per-plugin
+  names, such as `PYTEST_MERGIFY_ENABLE`, still work and print a deprecation
+  line).
 - **Job names.** A test is identified by its name and the name of the CI job
   that ran it, which defaults to the job's identifier in the CI. Set
   `MERGIFY_TEST_JOB_NAME`:
@@ -119,9 +123,9 @@ everywhere:
   - never per shard: shards of one suite share one name.
 - **Without a credential** (pull requests from forks get no ID token and no
   secret; with a key, Dependabot's get none until its own secret is stored),
-  the plugins upload nothing and the tests run as usual. The JUnit upload step
-  needs a guard (`references/github-actions.md`). On Jenkins a missing
-  credential fails the stage (`references/jenkins.md`).
+  the plugins and `mergify ci test` upload nothing and the tests run as usual.
+  The JUnit upload step needs a guard (`references/github-actions.md`). On
+  Jenkins a missing credential fails the stage (`references/jenkins.md`).
 
 ## 6. Keep everything else as it was
 
@@ -218,11 +222,11 @@ Mergify dashboard.
 ## 9. Test retry
 
 With test retry, the plugin runs a failing test again in the same job, so a
-flaky failure no longer fails the build. It needs a Mergify plugin (a JUnit
-report upload never retries), and runs only on pushes to the default branch
-and in runs the merge queue checks: release 2026.11.12 or later of the plugin
-retries in the merge queue as well as on the default branch. Turn it on or off
-only when the user asks.
+flaky failure no longer fails the build. It needs a Mergify plugin or
+`mergify ci test` (a JUnit report upload never retries), and runs only on
+pushes to the default branch and in runs the merge queue checks: release
+2026.11.12 or later of the plugin retries in the merge queue as well as on the
+default branch. Turn it on or off only when the user asks.
 
 - **For the repository**: `mergify tests retry on -r <owner>/<repository>`, or
   `off` (`show` says which it is). This needs none of the steps above. It

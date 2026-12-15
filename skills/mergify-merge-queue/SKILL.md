@@ -133,7 +133,7 @@ A PR in the queue answers with its entry:
 | `code` | It waits for |
 |---|---|
 | `waiting_for_batch` | A batch still filling: it starts once full or after the queue rule's `batch_max_wait_time` |
-| `waiting_for_checks_slot` | A free check slot: every parallel slot is taken by the batches ahead. A PR further down the queue than the ones those slots take next gets this code too, whatever else holds the queue, such as a scope's capacity or a bisection |
+| `waiting_for_checks_slot` | A free check slot: the batches ahead, checking or still filling, take every parallel slot. A PR past the next batch gets this code too, whether a slot is free or not, unless a scope's capacity or a bisection holds it. Past the next batch means at least as many PRs wait ahead of it as the largest batch of the first one's queue rule. Neither that count nor this code takes in a PR a forming batch holds, one whose merge window is closed while an open PR goes first, or one its base, a conflict or a PR it is stacked on keeps out of every batch |
 | `waiting_for_scope_capacity` | Room in its `scopes`, which check as many batches as they may |
 | `waiting_for_schedule` | The schedule in its queue rule's merge conditions to open |
 | `waiting_for_bisection` | The batches ahead that failed to be bisected or requeued (`pull_request_numbers`); every scope waits when `blocks_every_scope` is `true` |
@@ -308,7 +308,7 @@ Ignore keys you do not know: new ones are added without changing `schema` or `ve
 | `state` | Meaning |
 |---|---|
 | `waiting` | A queue request was made, but the PR has not entered the queue yet. `queue_request_hold`, when there, names what holds it out: see [A queue request not in the queue yet](#a-queue-request-not-in-the-queue-yet). `required_conditions` is empty: the check run lists the queue conditions |
-| `checking` | In the queue. `step` says what the queue is doing with it: `checks_running`, `preparing`, `waiting_for_batch`, `waiting_for_checks_slot`, `waiting_for_scope_capacity`, `waiting_for_bisection`, `waiting_for_held_stack_predecessor`, `waiting_for_previous_batches`, `waiting_for_schedule`, `conflict_deferred`, `ready_to_merge`, … |
+| `checking` | In the queue. `step` says what the queue is doing with it: `checks_running`, `preparing`, `waiting_for_batch`, `waiting_for_checks_slot`, `waiting_for_scope_capacity`, `waiting_for_bisection`, `waiting_for_held_stack_predecessor`, `waiting_for_previous_batches`, `waiting_for_schedule`, `conflict_deferred`, `ready_to_merge`, … Past the next batch, `step` reads `waiting_for_checks_slot` where a scope's capacity or a bisection holds the PR, which `mergify queue show --json` names |
 | `paused` | In the queue, and the queue is paused: `pause.reason`, `pause.since` |
 | `frozen` | In the queue, its batch held by a freeze: `freeze.name`, when a single freeze holds it |
 | `bisecting` | Its batch failed and is being split to find the PR that broke it: round `bisection.round` of `bisection.max_rounds` |

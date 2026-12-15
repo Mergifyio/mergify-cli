@@ -8,12 +8,19 @@
 #
 # Default usage:
 #
-#   curl -fsSL https://raw.githubusercontent.com/Mergifyio/mergify-cli/main/install.sh | sh
+#   curl -fsSL https://github.com/Mergifyio/mergify-cli/releases/latest/download/install.sh | sh
+#
+# It installs only what Mergify's release signed, checked with `openssl`.
 #
 # Environment overrides:
 #
 #   MERGIFY_INSTALL_DIR   Install directory (default: $HOME/.local/bin).
 #   MERGIFY_VERSION       Release tag to install (default: latest).
+#   MERGIFY_INSTALL_UNVERIFIED
+#                         Set to 1 to install on a machine without `openssl`:
+#                         the binary is then checked against whatever
+#                         SHA256SUMS the release serves, and only a missing
+#                         SHA256SUMS.sig still stops it.
 #   MERGIFY_BASE_URL      Base URL for asset downloads (default: the
 #                         GitHub Releases endpoint for Mergifyio/mergify-cli).
 #                         Overriding this is how the install-script
@@ -28,6 +35,8 @@ set -eu
 REPO="Mergifyio/mergify-cli"
 INSTALL_DIR="${MERGIFY_INSTALL_DIR:-${HOME}/.local/bin}"
 VERSION="${MERGIFY_VERSION:-latest}"
+# A pinned version up to this one, published before releases were signed, installs unsigned.
+LAST_UNSIGNED_VERSION="2026.12.14"
 
 die() {
     printf 'error: %s\n' "$1" >&2
@@ -44,6 +53,62 @@ fetch() {
     curl -fsSL --retry 8 --retry-max-time 300 --connect-timeout 10 \
         --speed-limit 1024 --speed-time 30 "$@" "${fetch_url}" \
         || die "could not download ${fetch_url}"
+}
+
+# fetch_if_published URL FILE: download URL to FILE, or return 1 on a 404.
+# The status decides: curl 8.14 exits 0 on a 404 it does not retry.
+fetch_if_published() {
+    if http_status=$(curl -fsL --retry 8 --retry-max-time 300 --connect-timeout 10 \
+        --speed-limit 1024 --speed-time 30 -w '%{http_code}' -o "$2" "$1") \
+        && [ "${http_status}" = 200 ]; then
+        return 0
+    fi
+    [ "${http_status}" = 404 ] && return 1
+    die "could not download $1 (HTTP ${http_status})"
+}
+
+# Mergify's release signs SHA256SUMS with this key; self_update.rs and cli/README.md pin it too.
+release_signing_key() {
+    cat << 'EOF'
+-----BEGIN PUBLIC KEY-----
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE+ow/7/yx0tdgr0qEirn33PX5DNJW
+JVpeaDmZuFPEdtgYpnkmBqJ1Ylg69LzK088Sk85jQSwBa/h4DUvLkKahPA==
+-----END PUBLIC KEY-----
+EOF
+}
+
+# Whether version $1 was published before the release signed SHA256SUMS: it
+# sorts at or before LAST_UNSIGNED_VERSION, numbers compared one by one and a
+# -beta.<K> before its final. Any other shape needs a signature.
+released_unsigned() {
+    printf '%s\n' "$1" | grep -Eq '^[0-9]+(\.[0-9]+)*(-beta\.[0-9]+)?$' || return 1
+    awk -v a="$1" -v b="${LAST_UNSIGNED_VERSION}" '
+        function compare(a, b,    a_split, b_split, a_parts, b_parts, a_numbers, b_numbers, a_count, b_count, i, n) {
+            a_parts = split(a, a_split, "-beta\\.")
+            b_parts = split(b, b_split, "-beta\\.")
+            a_count = split(a_split[1], a_numbers, ".")
+            b_count = split(b_split[1], b_numbers, ".")
+            n = a_count > b_count ? a_count : b_count
+            for (i = 1; i <= n; i++) {
+                if (a_numbers[i] + 0 != b_numbers[i] + 0) {
+                    return a_numbers[i] + 0 < b_numbers[i] + 0 ? -1 : 1
+                }
+            }
+            if (a_parts == b_parts && a_parts == 1) return 0
+            if (a_parts == 1) return 1
+            if (b_parts == 1) return -1
+            return a_split[2] + 0 < b_split[2] + 0 ? -1 : (a_split[2] + 0 > b_split[2] + 0)
+        }
+        BEGIN { exit (compare(a, b) > 0) }'
+}
+
+# Whether $1 is on: y, yes, t, true, on or 1, in any case, as every
+# MERGIFY_ variable's boolean.
+is_true() {
+    case "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')" in
+        y|yes|t|true|on|1) return 0 ;;
+        *) return 1 ;;
+    esac
 }
 
 # Map `uname -s` / `uname -m` to the Rust target triple the release
@@ -122,6 +187,12 @@ print_completion_hint() {
 main() {
     command -v curl > /dev/null 2>&1 || die "curl is required"
 
+    # Only a pinned version may predate signing: whoever publishes a release
+    # picks its tag, and so which version `latest` resolves to.
+    unsigned_allowed=false
+    if [ "${VERSION}" != "latest" ] && released_unsigned "${VERSION}"; then
+        unsigned_allowed=true
+    fi
     # Resolve VERSION to the actual tag so we can embed it in the
     # asset filename. When MERGIFY_BASE_URL is set (fixture mode used
     # by cli/tests/install-sh-test.sh) the fixture already serves a
@@ -197,6 +268,29 @@ main() {
 
     printf 'Downloading checksums\n'
     fetch "${sums_url}" -o "${tmp}/SHA256SUMS"
+
+    # Whoever can upload a binary to the release can upload SHA256SUMS too.
+    if fetch_if_published "${sums_url}.sig" "${tmp}/SHA256SUMS.sig"; then
+        # From PATH, as curl, tar and sha256sum are.
+        if openssl=$(command -v openssl); then
+            printf 'Verifying signature\n'
+            release_signing_key > "${tmp}/release-signing-key.pem"
+            # Told apart from a bad signature, which no openssl version words the same way.
+            unusable=$("${openssl}" pkey -pubin -in "${tmp}/release-signing-key.pem" -noout 2>&1) \
+                || die "${openssl} cannot check the signature of mergify ${VERSION}, so nothing was installed: ${unusable}"
+            "${openssl}" dgst -sha256 -verify "${tmp}/release-signing-key.pem" \
+                -signature "${tmp}/SHA256SUMS.sig" "${tmp}/SHA256SUMS" > /dev/null 2>&1 \
+                || die "the SHA256SUMS of mergify ${VERSION} does not match its signature: it was not published by Mergify's release, so nothing was installed"
+        elif is_true "${MERGIFY_INSTALL_UNVERIFIED:-}"; then
+            printf 'Warning: openssl not found, so the signature of mergify %s is not checked, only its checksum (MERGIFY_INSTALL_UNVERIFIED)\n' "${VERSION}" >&2
+        else
+            die "openssl is required to check that mergify ${VERSION} was signed by Mergify, and none was found. Install it (apt-get install openssl, apk add openssl, dnf install openssl) and run this again, or set MERGIFY_INSTALL_UNVERIFIED=1 to install it with its checksum checked only"
+        fi
+    elif [ "${unsigned_allowed}" = true ]; then
+        printf 'mergify %s was published before its releases were signed: checking its checksum only\n' "${VERSION}"
+    else
+        die "mergify ${VERSION} has no SHA256SUMS.sig, which every release of it carries: it was not published by Mergify's release, so nothing was installed"
+    fi
 
     # `SHA256SUMS` is one line per asset; pull ours out by exact
     # second-field match so the lookup can't accidentally pick up
