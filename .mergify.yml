@@ -1,7 +1,8 @@
 extends: .github
 shared:
   check_runs: &CheckRuns
-    - check-success=ci-gate
+    # Any App with checks write can post a check named ci-gate.
+    - check-success=@github-actions/ci-gate
   default_review_cond: &DefaultReviewCond
     - "#approved-reviews-by>=1"
     - author = dependabot[bot]
