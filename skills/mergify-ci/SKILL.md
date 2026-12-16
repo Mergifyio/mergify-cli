@@ -13,7 +13,7 @@ The `mergify ci` command group provides tools for CI pipelines: uploading JUnit 
 
 ```bash
 mergify ci junit-process FILES...         # Upload JUnit XML + evaluate quarantine (primary command)
-mergify ci junit-upload FILES...          # (Deprecated) Use junit-process instead
+mergify ci junit-upload FILES...          # (Deprecated, removed on 2027-06-30) Use junit-process instead
 mergify ci git-refs                       # Detect base/head git references for the current PR
 mergify ci scopes --config PATH           # Detect scopes impacted by changed files
 mergify ci scopes-send -s SCOPE           # Report scopes against the pull request's head commit
