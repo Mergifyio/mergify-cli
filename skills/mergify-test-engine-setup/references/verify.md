@@ -171,7 +171,7 @@ lines:
 | `Mergify won't upload this run's test results: MERGIFY_TOKEN is not set.` | **error**: no token (missing or empty), and no ID token to exchange |
 | `Mergify won't upload this run's test results: MERGIFY_TOKEN is not set, and the job's ID token could not be exchanged for a Mergify token.` then `Error: …` | **error**: OIDC, the exchange failed or Mergify refused it, for the reason the `Error:` line gives |
 | `Mergify won't upload this run's test results: the repository is unknown.` | **error**: the CI variables did not reach the tests (`containers.md`) |
-| `… is deprecated; set … instead.` | a warning: rename the variable |
+| `… is deprecated; set … instead. It will be removed on ….` | a warning: rename the variable before that date |
 
 Releases up to 2026.10.5 print other lines: pytest `Test run ID:` in its
 `Mergify CI` section, or `No token configured for Mergify`; RSpec

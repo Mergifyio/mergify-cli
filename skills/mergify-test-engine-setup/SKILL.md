@@ -110,8 +110,8 @@ everywhere:
   their enable variable is set). GitHub Actions, CircleCI and Buildkite set
   `CI`; Jenkins does not. When tests behave differently under `CI` (grep the
   tests for it), set `MERGIFY_CI_ENABLE=true` instead (the old per-plugin
-  names, such as `PYTEST_MERGIFY_ENABLE`, still work and print a deprecation
-  line).
+  names, such as `PYTEST_MERGIFY_ENABLE`, still work until 2027-06-30 and print
+  a deprecation line).
 - **Job names.** A test is identified by its name and the name of the CI job
   that ran it, which defaults to the job's identifier in the CI. Set
   `MERGIFY_TEST_JOB_NAME`:
