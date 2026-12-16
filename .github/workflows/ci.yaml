@@ -17,12 +17,14 @@ concurrency:
 
 jobs:
   # The published files (see AGENTS.md) come from the CLI's source, copied by
-  # mergify-ci-bot as of each release: an edit made here would be silently
+  # ci-bot's mirror as of each release: an edit made here would be silently
   # overwritten by the next sync. Only that sync's own pull requests may
   # change them.
   synced-files:
     name: synced files only change through the sync
-    if: github.event.pull_request.user.login != 'mergify-ci-bot'
+    if: >-
+      github.event.pull_request.user.login != 'mergify-ci-bot'
+      && github.event.pull_request.user.login != 'mergify-cli-mirror[bot]'
     timeout-minutes: 5
     runs-on: ubuntu-26.04
     permissions:
