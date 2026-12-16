@@ -7,7 +7,6 @@ shared:
     - "#approved-reviews-by>=1"
     - author = dependabot[bot]
     - author = renovate[bot]
-    - author = mergify-ci-bot
     # The published files (see AGENTS.md), from the branch only the App pushes.
     - and:
         - author = mergify-cli-mirror[bot]
@@ -39,7 +38,6 @@ pull_request_rules:
     conditions:
       - -author=dependabot[bot]
       - -author=renovate[bot]
-      - -author=mergify-ci-bot
       - -merged
       - -closed
       - and: *CheckRuns
