@@ -8,6 +8,11 @@ shared:
     - author = dependabot[bot]
     - author = renovate[bot]
     - author = mergify-ci-bot
+    # The published files (see AGENTS.md), from the branch only the App pushes.
+    - and:
+        - author = mergify-cli-mirror[bot]
+        - head ~= ^ci-bot/
+        - -files ~= ^(?!(README\.md|install\.sh|LICENSE)$|(skills|\.claude-plugin|\.codex-plugin|assets)/)
 
 queue_rules:
   - name: dependencies
