@@ -223,10 +223,12 @@ Mergify dashboard.
 
 With test retry, the plugin runs a failing test again in the same job, so a
 flaky failure no longer fails the build. It needs a Mergify plugin or
-`mergify ci test` (a JUnit report upload never retries), and runs only on
-pushes to the default branch and in runs the merge queue checks: release
-2026.11.12 or later of the plugin retries in the merge queue as well as on the
-default branch. Turn it on or off only when the user asks.
+`mergify ci test` (a JUnit report upload never retries), and runs on pushes to
+the default branch, in runs the merge queue checks (release 2026.11.12 or later
+of the plugin) and on pull requests (release 2026.12.10 or later). On a pull
+request, it retries only a test that is flaky on the target branch, or that
+failed in the last 14 days on a pull request outside this one's stack. Turn it
+on or off only when the user asks.
 
 - **For the repository**: `mergify tests retry on -r <owner>/<repository>`, or
   `off` (`show` says which it is). This needs none of the steps above. It
