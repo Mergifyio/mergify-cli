@@ -22,9 +22,7 @@ jobs:
   # change them.
   synced-files:
     name: synced files only change through the sync
-    if: >-
-      github.event.pull_request.user.login != 'mergify-ci-bot'
-      && github.event.pull_request.user.login != 'mergify-cli-mirror[bot]'
+    if: github.event.pull_request.user.login != 'mergify-cli-mirror[bot]'
     timeout-minutes: 5
     runs-on: ubuntu-26.04
     permissions:
