@@ -548,10 +548,12 @@ A null `issue_url` means no issue tracks the fix.
 
 With test retry, the Mergify plugin runs a failing test again in the same job,
 so a flaky failure no longer fails the build. It runs on pushes to the default
-branch and in the runs the merge queue checks, in jobs that run a Mergify test
-framework plugin: a JUnit report upload never retries. It is set per
-repository, and is available on plans that include quarantine. A job whose
-environment sets `MERGIFY_TEST_RETRY_ENABLE=false` never retries.
+branch, in the runs the merge queue checks and on pull requests, in jobs that
+run a Mergify test framework plugin: a JUnit report upload never retries. On a
+pull request, it retries only a test that is flaky on the target branch, or
+that failed in the last 14 days on a pull request outside this one's stack. It
+is set per repository, and is available on plans that include quarantine. A job
+whose environment sets `MERGIFY_TEST_RETRY_ENABLE=false` never retries.
 
 Two settings limit it: the **Retry Budget**, the extra time a job may spend on
 retries as a percentage of its tests' usual duration, and the **Retries per
