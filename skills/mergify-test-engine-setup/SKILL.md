@@ -1,6 +1,6 @@
 ---
 name: mergify-test-engine-setup
-description: Set up Mergify Test Engine in a repository so every CI job that runs tests sends its results to Mergify — detect the test frameworks, CI provider and test jobs, install the Mergify test plugin (pytest, RSpec, Minitest, Vitest, Playwright, Jest, Mocha), run cargo test, go test or PHPUnit through `mergify ci test` (Preview), or wire a JUnit report upload for any other framework, let the jobs reach Mergify (GitHub Actions jobs with their ID token through an OIDC trust policy written with `mergify oidc`, else MERGIFY_TOKEN from the CI secret store), and open the pull request. Use when asked to set up Test Engine, test result reporting (which older docs called CI Insights), flaky test detection, quarantine or test retry in a repository. Works without the mergify CLI installed locally, which then can neither write a trust policy, turn Test Engine on, nor check the results.
+description: Set up Mergify Test Engine in a repository so every CI job that runs tests sends its results to Mergify — detect the test frameworks, CI provider and test jobs, install the Mergify test plugin (pytest, RSpec, Minitest, Vitest, Playwright, Jest, Mocha), run cargo test, go test, PHPUnit or JUnit (Maven, Gradle) through `mergify ci test` (Preview), or wire a JUnit report upload for any other framework, let the jobs reach Mergify (GitHub Actions jobs with their ID token through an OIDC trust policy written with `mergify oidc`, else MERGIFY_TOKEN from the CI secret store), and open the pull request. Use when asked to set up Test Engine, test result reporting (which older docs called CI Insights), flaky test detection, quarantine or test retry in a repository. Works without the mergify CLI installed locally, which then can neither write a trust policy, turn Test Engine on, nor check the results.
 ---
 
 # Set Up Mergify Test Engine
@@ -52,8 +52,8 @@ From the files, never from assumptions:
 | Jest 29+ | `@mergifyio/jest` (`withMergify`) | `references/jest.md` |
 | Mocha 8.2+ | `@mergifyio/mocha` (`require`) | `references/mocha.md` |
 | Minitest 5.19+ | `minitest-mergify` gem | `references/minitest.md` |
-| cargo test, go test, PHPUnit 11+ | `mergify ci test` (Preview) | `references/mergify-ci-test.md` |
-| Anything else that writes JUnit XML (JUnit/Java, Cypress, Cucumber, PHPUnit 10 and older, Pest, NUnit, cargo-nextest, …) | JUnit report + upload | `references/junit.md` |
+| cargo test, go test, PHPUnit 11+, JUnit 5.9+ through Maven 3.9+ or Gradle | `mergify ci test` (Preview) | `references/mergify-ci-test.md` |
+| Anything else that writes JUnit XML (JUnit 4, TestNG, Cypress, Cucumber, PHPUnit 10 and older, Pest, NUnit, cargo-nextest, …) | JUnit report + upload | `references/junit.md` |
 
 Then load the CI reference: `references/github-actions.md`,
 `references/circleci.md`, `references/jenkins.md` or

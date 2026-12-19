@@ -67,6 +67,10 @@ go test -json ./... | go-junit-report -parser gojson > junit.xml
 
 ## JUnit (Java)
 
+`mergify ci test` drives JUnit 5.9 or later through Maven 3.9 or later or
+Gradle (`mergify-ci-test.md`). For JUnit 4, TestNG, an older Maven, or a job
+the user keeps on a JUnit upload:
+
 - Maven Surefire writes `target/surefire-reports/*.xml` by default.
 - Gradle's `test` task writes `build/test-results/test/*.xml` by default.
 
