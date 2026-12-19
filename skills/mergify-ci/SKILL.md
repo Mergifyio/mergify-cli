@@ -38,9 +38,9 @@ mergify oidc exchanges show ID            # Show the exchange a refused job's lo
 
 A Mergify application key, minted in the dashboard, holds the
 [permissions](https://docs.mergify.com/api/application-keys/) it was granted,
-resource by resource, each at the level it was granted. A CI key holds CI
-Reporting and nothing else; a key granted every resource of December 2026 does
-not hold it.
+resource by resource, each at the level it was granted (`mergify auth status`
+lists them). A CI key holds CI Reporting and nothing else; another key holds it
+only when its permissions list it.
 
 | Key | Reaches |
 | --- | --- |
@@ -699,16 +699,15 @@ or calls Mergify's API with the job's OIDC CI token itself.
 the job's own repository: `merge_queue_pause=write`, `quarantines=read`.
 `--no-ci-reporting` leaves CI Reporting out. On `update`, they replace what the
 policy grants; `--permission ci_reporting=write` alone brings it back to CI
-Reporting. Never grant `*`: it is every resource of December 2026, none added
-since, and a policy no longer gains it. An `update` whose `--permission`s replace
-the grants of a policy holding `*` keeps it only when `--permission '*=LEVEL'`
-names it again, at its level or lower; once dropped, it does not come back. Only an
-organization admin signed in as themselves writes, changes or deletes a policy
-granting more: a CI Admin or an application key gets a `403` saying so. Anyone
-who can push a branch to a repository the policy matches can edit a workflow to
-get its grants, unless the policy names protected environments (`--environment`)
-or reusable workflows pinned to a protected ref (`--reusable-workflow
-OWNER/REPOSITORY/PATH@refs/heads/main`): write it that way.
+Reporting. Never grant `*`: a policy no longer gains it. On an `update` that
+replaces the grants, name each one `mergify oidc trust-policies show` lists that
+the jobs still need. Only an organization admin signed in as themselves writes,
+changes or deletes a policy granting more: a CI Admin or an application key gets
+a `403` saying so. Anyone who can push a branch to a repository the policy
+matches can edit a workflow to get its grants, unless the policy names protected
+environments (`--environment`) or reusable workflows pinned to a protected ref
+(`--reusable-workflow OWNER/REPOSITORY/PATH@refs/heads/main`): write it that
+way.
 
 **Visibility or a list.** Pick `--repository-visibility` when the rule is the
 visibility itself, such as every private and internal repository and never a

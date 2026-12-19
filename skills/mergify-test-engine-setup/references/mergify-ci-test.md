@@ -1,4 +1,4 @@
-# cargo test, go test and PHPUnit: `mergify ci test`
+# cargo test, go test, PHPUnit and JUnit: `mergify ci test`
 
 **Preview:** it may still change.
 
@@ -17,6 +17,16 @@ It drives:
 - **PHPUnit 11 or later**, run as `vendor/bin/phpunit`, `php vendor/bin/phpunit`
   or `php artisan test`. PHPUnit 10 and older, and Pest, keep a JUnit upload
   (`junit.md`).
+- **JUnit 5.9 or later (Jupiter), on Java 8 or later**, through Maven 3.9 or
+  later (`mvn`, `./mvnw`) or Gradle (`gradle`, `./gradlew`), with
+  `mergify` 2026.12.21 or later. Only Jupiter's tests are driven: JUnit 4
+  tests that JUnit Vintage runs, Spock and Cucumber run as before and are not
+  reported, so a job whose tests are all JUnit 4 or TestNG keeps its JUnit
+  upload (`junit.md`). A Gradle test task found up to date, or taken from the
+  build cache, runs no test, so none of its tests are reported. Read the
+  versions from the build (`junit-jupiter` or `junit-bom` in `pom.xml` or the
+  Gradle build, Maven's in `.mvn/wrapper/maven-wrapper.properties`): below
+  them, keep a JUnit upload.
 
 ## Install the CLI in the job
 
@@ -49,12 +59,22 @@ flags as they are:
 mergify ci test -- cargo test --workspace
 mergify ci test -- go test -race ./...
 mergify ci test -- vendor/bin/phpunit
+mergify ci test -- ./mvnw --batch-mode --fail-at-end test
+mergify ci test -- ./gradlew test --continue
 ```
 
 - **A wrapper** (`make test`, a script) names no framework: add
-  `--framework cargo`, `--framework go` or `--framework phpunit` before `--`.
-  Without it, the command runs as written, and the end of the run says
-  Mergify drove none of its tests.
+  `--framework cargo`, `--framework go`, `--framework phpunit` or
+  `--framework junit` before `--`. Without it, the command runs as written,
+  and the end of the run says Mergify drove none of its tests.
+- **Gradle behind a wrapper**: the driver adds an init script to Gradle's
+  command line, which only a command whose program is `gradle` or `gradlew`
+  gets. A wrapper reaches Maven only, through `MAVEN_ARGS`. As for PHPUnit
+  below, replacing the wrapper with the Gradle command it runs is the user's
+  call.
+- **Maven's own `-Dmaven.test.additionalClasspath`**, on the command line or
+  in `MAVEN_ARGS`, replaces the one that reaches the tests: the command runs
+  as written, and the run says why.
 - **PHPUnit behind a wrapper**: the driver adds arguments to the command, so
   the wrapper must pass them on to PHPUnit, as `php artisan test` does. A
   `make test` or a Composer script that drops them runs as written, even with
