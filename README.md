@@ -250,6 +250,12 @@ Every command group maps to a section of the
   before you merge. [Docs](https://docs.mergify.com/configuration/file-format/#validating-with-the-cli)
 - **`mergify products`** — List the Mergify products enabled on a
   repository, and enable or disable them.
+- **`mergify api-version`** — Read the API version your organization's
+  application keys get when their calls name none, move it to a newer
+  version, and move it back to the version it left within 72 hours. Takes
+  the organization with
+  `--org`, else the owner of the repository.
+  [Docs](https://docs.mergify.com/api/versions/)
 - **`mergify self-update`** — Update the CLI to the latest release.
 - **`mergify completions <shell>`** — Print a shell completion script
   ([see below](#shell-completions)).
