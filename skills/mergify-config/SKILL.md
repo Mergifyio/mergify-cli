@@ -140,8 +140,6 @@ already use it.
 
 ## Resolving merge conflicts (`conflict_resolvers`)
 
-**Preview:** it may still change, and is available on request.
-
 The top-level `conflict_resolvers` key has Mergify resolve conflicts with the
 base branch on the files its entries name, instead of leaving them to the pull
 request's author. Start from the `auto` entry, which
