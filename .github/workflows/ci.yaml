@@ -55,7 +55,7 @@ jobs:
     runs-on: ubuntu-26.04
     steps:
       - name: Verify all jobs succeeded
-        uses: Mergifyio/gha-mergify-ci@efe9310ed5cd27ad8b349c65d8ab2d61d0d9f248 # v43
+        uses: Mergifyio/gha-mergify-ci@1f2bdd8e484d3f5b12ad32dfc5e6a29de4706d43 # v44
         with:
           action: wait-jobs
           jobs: ${{ toJSON(needs) }}
