@@ -1,6 +1,6 @@
 ---
 name: mergify-ci
-description: Use Mergify CI commands to upload JUnit test results, detect git references, manage CI scopes, retrieve merge queue metadata, and write the OIDC trust policies that let GitHub Actions jobs reach Mergify without a key. ALWAYS use this skill when running `mergify ci`, `mergify tests` or `mergify oidc` commands, uploading test results to Mergify, managing Mergify test quarantines, turning Mergify test retry on or off, detecting Mergify CI scopes, reading Mergify merge queue CI context, or finding out why a job's ID token was refused. Triggers on mergify ci, mergify tests, mergify oidc, junit-process, Mergify Test Engine, CI Insights, Mergify quarantine, Mergify test retry, Mergify scopes, scopes-send, git-refs, queue-info, trust policy, OIDC, id-token.
+description: Use Mergify CI commands to upload JUnit test results, detect git references, manage CI scopes, retrieve merge queue metadata, and write the OIDC trust policies that let GitHub Actions jobs reach Mergify without a key. ALWAYS use this skill when running `mergify ci`, `mergify tests` or `mergify oidc` commands, uploading test results to Mergify, managing Mergify test quarantines, turning Mergify test retry on or off, keeping tests out of test retry and auto-quarantine with excluded test patterns, detecting Mergify CI scopes, reading Mergify merge queue CI context, or finding out why a job's ID token was refused. Triggers on mergify ci, mergify tests, mergify oidc, junit-process, Mergify Test Engine, CI Insights, Mergify quarantine, Mergify test retry, excluded tests, excluded test patterns, Mergify scopes, scopes-send, git-refs, queue-info, trust policy, OIDC, id-token.
 ---
 
 # Mergify CI Commands
@@ -28,6 +28,8 @@ mergify tests retry show                  # Say whether test retry is on, and wi
 mergify tests retry on                    # Turn test retry on (or change its settings)
 mergify tests retry set                   # Change the settings of test retry while it is on
 mergify tests retry off                   # Turn test retry off
+mergify tests excluded list               # (Preview) List the patterns of tests test retry and auto-quarantine leave alone
+mergify tests excluded add PATTERN...     # (Preview) Add excluded test patterns (remove, sync too)
 mergify oidc trust-policies list          # List the organization's OIDC trust policies
 mergify oidc trust-policies create        # Write a trust policy (show, update, delete too)
 mergify oidc exchanges list               # List the latest ID token exchanges, and why one was refused
@@ -45,7 +47,7 @@ only when its permissions list it.
 | Key | Reaches |
 | --- | --- |
 | CI key | What a CI job does: trace upload, `scopes-send`, quarantine *evaluation* (`junit-process`), the quarantine *list* and a commit's test runs. |
-| A key without CI Reporting | What its permissions name: Tests at Read for test health and test runs, Quarantines at Read for the quarantine *list*, at Read & write to change the quarantine, Test Retry Settings for test retry's settings. Never trace upload, never `scopes-send`. |
+| A key without CI Reporting | What its permissions name: Tests at Read for test health and test runs, Quarantines at Read for the quarantine *list*, at Read & write to change the quarantine, Test Retry Settings for test retry's settings, Excluded Test Patterns for the excluded test patterns. Never trace upload, never `scopes-send`. |
 
 Trace upload and `scopes-send` need CI Reporting, so a CI key, or on GitHub
 Actions the job's ID token ([below](#github-actions-jobs-need-no-key-oidc)): a
@@ -70,6 +72,7 @@ what a key without CI Reporting carries. Per command:
 | `tests show` | **no** — `403` | Tests at Read |
 | `tests quarantines add`, `tests quarantines remove` | **no** — `403` | Quarantines at Read & write |
 | `tests retry show`, `on`, `set`, `off` | **no** — `403` | Test Retry Settings at Read for `show`, Read & write for the others |
+| `tests excluded list`, `add`, `remove`, `sync` | **no** — `403` | Excluded Test Patterns at Read for `list`, Read & write for the others |
 
 `ci git-refs`, `ci scopes` and `ci queue-info` are evaluated locally and need
 no token at all.
@@ -613,6 +616,68 @@ says what it takes, in its own terms: the budget is a ratio there
 - `7` -- `set` on a repository with test retry off.
 - `8` -- A configuration problem: Mergify refused a setting's value, no token was found, or no repository was given or detected.
 
+## Tests Excluded (`tests excluded`)
+
+**Preview:** it may still change, and Mergify offers it to the organizations
+it turns it on for. Elsewhere, each command fails with Mergify's answer that
+excluded tests are not offered (exit `6`).
+
+An excluded test is one whose failure Mergify never hides: test retry never
+runs it again and auto-quarantine never quarantines it, so its failure always
+fails its job. A repository names them with patterns on the whole name Test
+Engine shows a test by, which is its framework's
+(`tests/test_billing.py::test_invoice_total`,
+`src/cart.test.ts > Cart > applies a discount`), where `*` stands for any run
+of characters. Adding a pattern lifts the automatic quarantines of the tests it
+matches.
+
+Reading the patterns needs read access to the repository, and changing them
+write access, with a user credential (`mergify auth login`); or an application
+key with Excluded Test Patterns at Read to read them, at Read & write to change
+them. A CI key gets a `403`. See [Authentication](#authentication).
+
+```bash
+# Every pattern, oldest first, with who added it and how many of the tests the
+# default branch ran in the last 30 days it matches.
+mergify tests excluded list -r owner/repo
+
+# Exclude every billing test, and one test by its whole name.
+mergify tests excluded add -r owner/repo 'tests/billing/*' 'tests/test_auth.py::test_login'
+
+# Stop excluding one.
+mergify tests excluded remove -r owner/repo 'tests/test_auth.py::test_login'
+
+# Keep the patterns in a file of the repository, one per line, and make the
+# repository's patterns those of the file.
+mergify tests excluded sync -r owner/repo .mergify/excluded-tests.txt
+```
+
+`add` leaves a pattern the repository already has as it is, and says so; for
+each pattern it adds, it says how many automatic quarantines it lifted.
+`remove` fails, removing nothing, when the repository lacks one of the
+patterns: `list` shows them. `sync` reads one pattern per line, leaving out
+blank lines and lines starting with `#`, removes the patterns the file lacks,
+then adds those it is missing. When Mergify refuses a pattern partway through,
+the error says what the command had changed before it.
+
+**Key options:**
+- `--repository` / `-r` -- Repository full name (`owner/repo`); auto-detected from the CI environment or the local git remote when omitted.
+- `--token` / `-t` (env: `MERGIFY_TOKEN`) -- Mergify credential. Falls back to the credential `mergify auth login` stored.
+- `--api-url` / `-u` (env: `MERGIFY_API_URL`) -- API base URL.
+- `--json` -- `list` prints Mergify's answer, `{"excluded_test_patterns": [...]}`,
+  each pattern with its `id`, `pattern`, `created_at`, `created_by` and
+  `matched_tests_count`. `add` prints `{"added": [...], "already_kept": [...]}`,
+  each added pattern as Mergify answered it, with
+  `lifted_automatic_quarantines_count`; `remove` prints `{"removed": [...]}`,
+  each with its `id` and `pattern`; `sync` prints `{"added": [...],
+  "removed": [...], "kept": [...]}`.
+
+**Exit codes:**
+- `0` -- Done, or listed.
+- `6` -- Mergify API error: no access, an organization excluded tests are not offered to, or an answer this CLI cannot read.
+- `7` -- `remove` of a pattern the repository lacks.
+- `8` -- A configuration problem: Mergify refused a pattern (such as one past the repository's limit), the patterns file could not be read, no token was found, or no repository was given or detected.
+
 ## OIDC Trust Policies (`mergify oidc`)
 
 A GitHub Actions job gets a Mergify OIDC CI token for its ID token when one
@@ -808,7 +873,7 @@ jobs:
 
 ## When a command says there is no Mergify credential
 
-On your user's machine, `no Mergify credential found` from `tests show`, `tests runs`, `tests quarantines` or `oidc` means neither `--token`, `MERGIFY_TOKEN` nor a stored login gave the CLI a credential. Stop and ask your user to log in:
+On your user's machine, `no Mergify credential found` from `tests show`, `tests runs`, `tests quarantines` or `oidc` means neither `--token`, `MERGIFY_TOKEN` nor a stored login gave the CLI a credential; so does it from `tests retry` or `tests excluded`. Stop and ask your user to log in:
 
 - Don't run `mergify auth login` yourself. It prints a URL and a code, then waits until a person approves it in a browser: you cannot finish it, and the tool call hangs.
 - In Claude Code, ask them to type `! mergify auth login` at the prompt. Elsewhere, ask them to run `mergify auth login` in their own terminal.
