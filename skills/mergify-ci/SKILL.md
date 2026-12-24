@@ -28,8 +28,8 @@ mergify tests retry show                  # Say whether test retry is on, and wi
 mergify tests retry on                    # Turn test retry on (or change its settings)
 mergify tests retry set                   # Change the settings of test retry while it is on
 mergify tests retry off                   # Turn test retry off
-mergify tests excluded list               # (Preview) List the patterns of tests test retry and auto-quarantine leave alone
-mergify tests excluded add PATTERN...     # (Preview) Add excluded test patterns (remove, sync too)
+mergify tests excluded list               # List the patterns of tests test retry and auto-quarantine leave alone
+mergify tests excluded add PATTERN...     # Add excluded test patterns (remove, sync too)
 mergify oidc trust-policies list          # List the organization's OIDC trust policies
 mergify oidc trust-policies create        # Write a trust policy (show, update, delete too)
 mergify oidc exchanges list               # List the latest ID token exchanges, and why one was refused
@@ -618,10 +618,6 @@ says what it takes, in its own terms: the budget is a ratio there
 
 ## Tests Excluded (`tests excluded`)
 
-**Preview:** it may still change, and Mergify offers it to the organizations
-it turns it on for. Elsewhere, each command fails with Mergify's answer that
-excluded tests are not offered (exit `6`).
-
 An excluded test is one whose failure Mergify never hides: test retry never
 runs it again and auto-quarantine never quarantines it, so its failure always
 fails its job. A repository names them with patterns on the whole name Test
@@ -674,7 +670,7 @@ the error says what the command had changed before it.
 
 **Exit codes:**
 - `0` -- Done, or listed.
-- `6` -- Mergify API error: no access, an organization excluded tests are not offered to, or an answer this CLI cannot read.
+- `6` -- Mergify API error: no access, a plan without excluded tests, a Mergify that does not offer them, or an answer this CLI cannot read.
 - `7` -- `remove` of a pattern the repository lacks.
 - `8` -- A configuration problem: Mergify refused a pattern (such as one past the repository's limit), the patterns file could not be read, no token was found, or no repository was given or detected.
 
