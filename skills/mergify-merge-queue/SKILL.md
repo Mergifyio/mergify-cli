@@ -34,6 +34,7 @@ A refusal exits **6** and names its error code on stderr — `cannot queue pull 
 | `MERGE_QUEUE_DISABLED` | `add`: the merge queue is not enabled on the repository |
 | `COMMAND_RESTRICTED` | the configuration's `commands_restrictions` do not let you run `queue` / `dequeue` on this PR |
 | `PULL_REQUEST_NOT_QUEUED` | `remove`: the PR is neither queued nor waiting to be |
+| `PULL_REQUESTS_NOT_IN_SAME_BISECTING_BATCH` | `remove-culprits`: the PRs are not all in one same batch that is `bisecting`. None was removed, and `detail` says which do not fit and why |
 
 The same actions are available as **comments on the pull request**:
 
@@ -45,6 +46,23 @@ The same actions are available as **comments on the pull request**:
 `@mergifyio requeue` is accepted, but it is a deprecated alias that runs the same command as `@mergifyio queue` — there is no separate requeue behavior. Post `@mergifyio queue`.
 
 When Mergify processes the comment, it adds a 👍 (thumbs up) reaction to the comment to acknowledge receipt. After queuing, use `mergify queue show <PR_NUMBER>` to watch the PR's status as it progresses through the queue.
+
+### Naming the PRs that broke a batch
+
+**Preview:** `remove-culprits` may still change, and Mergify offers it to the organizations it turns it on for.
+
+When a pipeline or a person already knows which PRs broke a batch that is [`bisecting`](#queue-states), name them all in one call instead of waiting for the bisection to find them:
+
+```bash
+mergify queue remove-culprits <PR>...        # Numbers or URLs, all in the same bisecting batch
+mergify queue remove-culprits <PR>... --json # A list, one document per PR, each as `queue remove --json` prints it
+```
+
+They leave the queue together, with the PRs stacked on them. The bisection stops, and the rest of the batch is tested again.
+
+- **Name only PRs you were told are the culprits.** A failed run you read yourself is not enough: tell your user which PRs you suspect and let them decide. Without a known culprit, the bisection finds it.
+- **It is all or nothing.** One PR that does not fit refuses the whole call. A batch whose checks still run, or that failed and is not split yet, is refused too.
+- **Success means the removal is accepted**, and the queue applies it moments later. If one of the PRs left the batch in between, nothing is removed, and each PR's activity log gets an `action.queue.culprit_not_dequeued` event saying why. Confirm with `mergify queue show` on one of them: its dequeue code `PR_DEQUEUED_AS_CULPRIT` answers for all.
 
 ## Pushing to a queued PR
 
@@ -96,11 +114,12 @@ mergify queue show <PR_NUMBER> -v    # Full checks table and conditions tree
 mergify queue show <PR_NUMBER> --json # Machine-readable JSON output
 mergify queue add <PR>               # Queue a PR (number or URL)
 mergify queue remove <PR>            # Dequeue a PR, or cancel its waiting queue request
+mergify queue remove-culprits <PR>... # (Preview) Dequeue the PRs that broke a bisecting batch
 mergify queue pause --reason "..."   # Pause the queue (requires reason)
 mergify queue unpause                # Resume the queue
 ```
 
-That is the whole `queue` group: `status`, `show`, `add`, `remove`, `pause`, `unpause`. The reason a PR was dequeued comes from `queue show` on a PR that has left the queue, not from a flag. For the full queue *trail* (every enter / checks / leave event, not just the last exit), use `mergify events --pr <PR> --since 90d` — see the `mergify-events` skill.
+That is the whole `queue` group: `status`, `show`, `add`, `remove`, `remove-culprits`, `pause`, `unpause`. The reason a PR was dequeued comes from `queue show` on a PR that has left the queue, not from a flag. For the full queue *trail* (every enter / checks / leave event, not just the last exit), use `mergify events --pr <PR> --since 90d` — see the `mergify-events` skill.
 
 ## Reading a PR's status
 
@@ -198,7 +217,7 @@ mergify queue status --json \
 
 ### 3. Its history: `mergify events --pr <PR> --since 90d --json`
 
-The trail behind the state, newest first, in these event types: `action.queue.enter`, `action.queue.checks_start`, `action.queue.checks_end` (`aborted` with an `abort_code`: the checks stopped before they finished, which is not a dequeue; only an `action.queue.leave` says the PR left), `action.queue.conflict_deferred`, `action.queue.batch_bisection_start` / `action.queue.batch_bisection_end` (`bisection_depth` + 1 is the bisection round), `action.queue.leave`, and the `command.queue` / `command.dequeue` requests. It holds the newest 100 events: when `.truncated` is `true`, run it again with a larger `--limit` before reading the older ones as missing. See the `mergify-events` skill.
+The trail behind the state, newest first, in these event types: `action.queue.enter`, `action.queue.checks_start`, `action.queue.checks_end` (`aborted` with an `abort_code`: the checks stopped before they finished, which is not a dequeue; only an `action.queue.leave` says the PR left), `action.queue.conflict_deferred`, `action.queue.batch_bisection_start` / `action.queue.batch_bisection_end` (`bisection_depth` + 1 is the bisection round), `action.queue.culprit_not_dequeued` (a [named culprit](#naming-the-prs-that-broke-a-batch) that was not removed), `action.queue.leave`, and the `command.queue` / `command.dequeue` requests. It holds the newest 100 events: when `.truncated` is `true`, run it again with a larger `--limit` before reading the older ones as missing. See the `mergify-events` skill.
 
 ### A dequeued PR
 
@@ -402,6 +421,7 @@ The header goes through standard input and the token is expanded only inside it,
 | `BRANCH_UPDATE_FAILED` | Mergify could not update the PR's head branch | Read the reason details, update the branch yourself, requeue |
 | `BASE_BRANCH_MISSING` / `BASE_BRANCH_CHANGED` | The base branch is gone or changed | Retarget the PR to a live base branch, then requeue |
 | `PR_MANUALLY_DEQUEUED` | A human removed it (command, dashboard, or API) | The reason names who and how. Requeue only once you know why they pulled it |
+| `PR_DEQUEUED_AS_CULPRIT` | Someone [named it](#naming-the-prs-that-broke-a-batch) as having broken its batch | Fix the PR and push the fix before requeuing it: requeued as it is, it breaks its next batch too |
 | `PR_DEQUEUED` | Queue conditions stopped matching | Look at the conditions in the report; fix the PR or requeue |
 | `DROPPED_BY_BISECTION_ELIMINATION` | Bisection blamed other PRs and dropped this one untested | It is unproven, not known-broken. Requeue to test it on its own |
 | `STACK_PREDECESSOR_DEQUEUED` | A predecessor in the same stack was dequeued | Fix the predecessor, requeue the stack |
@@ -455,7 +475,7 @@ Use `mergify queue show <PR_NUMBER>` to check why a PR is stuck or how it's prog
 |-------|---------|
 | `running` | Batch is actively running CI |
 | `preparing` | Batch is being set up |
-| `bisecting` | Batch failed, bisecting to find the culprit |
+| `bisecting` | Batch failed, bisecting to find the culprit. When someone already knows it, see [Naming the PRs that broke a batch](#naming-the-prs-that-broke-a-batch) |
 | `failed` | Mergify could not prepare the batch for testing, or its checks failed: the batch leaves the queue and its PRs have to be fixed |
 | `waiting_for_later_batch` | CI failed for this batch, and Mergify waits for the nearly done batch tested on top of it: that batch's success merges both, its failure has this one handled as any failed batch |
 | `merged` | PRs in this batch have been merged |
