@@ -1,7 +1,5 @@
 # cargo test, go test, PHPUnit and JUnit: `mergify ci test`
 
-**Preview:** it may still change.
-
 `mergify ci test -- <test command>` runs the job's test command as written and
 drives the framework from outside: its tests get quarantine, flaky detection,
 test retry and Fail First, as a plugin's do, and their results reach Mergify.
